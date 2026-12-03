@@ -26,11 +26,14 @@
   "devDependencies": {
     "@electron/fuses": "1.8.0",
     "electron": "44.11.1",
-    "electron-builder": "26.15.3",
+    "electron-builder": "26.18.1",
     "playwright": "1.63.0",
     "vite": "7.3.8"
   },
   "overrides": {
+    "electron-builder": {
+      "tar@^7": "8.1.0"
+    },
     "minimatch@>=7 <11.0.1": "^11.0.8"
   }
 }
