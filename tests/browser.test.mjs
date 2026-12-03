@@ -397,6 +397,38 @@ try {
     near((await state()).experiment.phaseRad, Math.PI); assert.equal((await state()).experiment.probeRatio, 1);
     await page.locator('#help').click(); assert.equal(await page.locator('#help-dialog').isVisible(), true); await page.locator('#close-help').click();
   });
+  await check('a stale tab preserves the newer autosave and can export its own edits', async () => {
+    const shared = await browser.newContext({ acceptDownloads: true });
+    try {
+      const writer = await shared.newPage();
+      const stale = await shared.newPage();
+      for (const tab of [writer, stale]) watch(tab);
+      await writer.goto(baseURL);
+      await writer.locator('#new-project').click();
+      await stale.goto(baseURL);
+      await stale.waitForFunction(() => !!window.soundLab);
+
+      await writer.locator('#mode').selectOption('2');
+      await hidden(writer);
+      const latest = await writer.evaluate(key => localStorage.getItem(key), storageKey);
+      assert.equal(JSON.parse(latest).experiment.config.mode, 2);
+
+      await hidden(stale);
+      assert.equal(await writer.evaluate(key => localStorage.getItem(key), storageKey), latest, 'hiding the stale tab changed the saved project');
+      assert.equal(await stale.locator('#storage-conflict').isVisible(), true);
+      await stale.locator('#mode').selectOption('3');
+      const [download] = await Promise.all([stale.waitForEvent('download'), stale.locator('#save-project').click()]);
+      assert.equal(JSON.parse(await fs.readFile(await download.path(), 'utf8')).experiment.config.mode, 3);
+      assert.equal(await writer.evaluate(key => localStorage.getItem(key), storageKey), latest, 'export from the stale tab changed the saved project');
+      await stale.reload();
+      await stale.waitForFunction(() => !!window.soundLab);
+      assert.equal(await stale.locator('#mode').inputValue(), '2');
+      assert.equal(await stale.locator('#storage-conflict').isVisible(), false);
+      await stale.locator('#mode').selectOption('3');
+      await stale.waitForFunction(key => JSON.parse(localStorage.getItem(key)).experiment.config.mode === 3, storageKey);
+    } finally { await shared.close(); }
+  });
+
   await page.setViewportSize({ width: 1600, height: 1000 }); await page.locator('#new-project').click(); await dismissToast(); await page.locator('[data-camera="iso"]').click(); await page.evaluate(() => scrollTo(0, 0)); await paint();
   await page.screenshot({ path: path.join(output, 'sound-default-viewport.png') }); await page.screenshot({ path: path.join(output, 'sound-default-full.png'), fullPage: true });
   await select('boundary', 'closed-open'); await page.locator('[data-camera="cap"]').click(); await page.locator('#scene').scrollIntoViewIfNeeded(); await paint(); await page.locator('#scene').screenshot({ path: path.join(output, 'sound-cap-interior.png') });
