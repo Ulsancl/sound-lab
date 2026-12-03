@@ -1,4 +1,4 @@
-import { sampleAt, wrapPhase } from './model.js';
+import { createProbeSampler, wrapPhase } from './model.js';
 
 const TAU = 2 * Math.PI;
 const QUARTER = Math.PI / 2;
@@ -31,9 +31,12 @@ export class ObservationClock {
   }
 
   samples(config, probeRatio, periodS, start, count) {
+    let sampleProbe;
     return Array.from({ length: count }, (_, i) => {
       const t = start + (this.latestS - start) * i / (count - 1);
-      return [t, sampleAt(config, probeRatio, this.phaseAt(t, periodS))];
+      const phase = this.phaseAt(t, periodS);
+      sampleProbe ??= createProbeSampler(config, probeRatio);
+      return [t, sampleProbe(phase)];
     });
   }
 
