@@ -68,7 +68,7 @@ try {
   browser = await chromium.launch({ headless: true, ...(hardware ? { args: ['--enable-gpu', '--use-angle=d3d11', '--ignore-gpu-blocklist'] } : {}) });
   context = await browser.newContext({ viewport: { width: 1600, height: 1000 }, acceptDownloads: true });
   page = await context.newPage(); page.setDefaultTimeout(20000); watch(page);
-  await page.goto(baseURL); await page.waitForFunction(() => window.soundLab?.sceneDebug()?.ready);
+  await page.goto(baseURL, { waitUntil: 'commit' }); await page.waitForFunction(() => window.soundLab?.sceneDebug()?.ready);
 
   await check('initial bench is paused and silent with fourteen parts, independent sound values, and no idle redraw loop', async () => {
     const initial = await state(); assert.equal(initial.running, false);
@@ -184,7 +184,7 @@ try {
     assert.deepEqual(JSON.parse(await fs.readFile(file, 'utf8')), saved);
     await page.locator('#new-project').click(); await page.locator('#project-file').setInputFiles({ name: 'bom.sound.json', mimeType: 'application/json', buffer: Buffer.from('\ufeff' + JSON.stringify(saved)) });
     await page.waitForFunction(expected => JSON.stringify(window.soundLab.project()) === JSON.stringify(expected), saved); assert.deepEqual(await project(), saved);
-    await page.reload(); await page.waitForFunction(() => window.soundLab?.sceneDebug()?.ready); assert.deepEqual(await project(), saved); assert.equal((await state()).running, false); assert.equal((await audio()).playing, false); assert.equal(await guide(), null);
+    await page.reload({ waitUntil: 'commit' }); await page.waitForFunction(() => window.soundLab?.sceneDebug()?.ready); assert.deepEqual(await project(), saved); assert.equal((await state()).running, false); assert.equal((await audio()).playing, false); assert.equal(await guide(), null);
     for (const raw of ['{invalid JSON', JSON.stringify({ ...saved, schemaVersion: 99 }), JSON.stringify({ ...saved, experiment: { ...saved.experiment, phaseRad: 2 * Math.PI } })]) {
       const before = await project(); const message = await page.evaluate(raw => { try { window.soundLab.loadProject(raw); return ''; } catch (error) { return error.message; } }, raw);
       assert.ok(message.length > 0); assert.deepEqual(await project(), before);
@@ -403,10 +403,11 @@ try {
       const writer = await shared.newPage();
       const stale = await shared.newPage();
       for (const tab of [writer, stale]) watch(tab);
-      await writer.goto(baseURL);
+      await writer.goto(baseURL, { waitUntil: 'commit' });
+      await writer.locator('#scene[data-model] canvas').waitFor();
       await writer.locator('#new-project').click();
-      await stale.goto(baseURL);
-      await stale.waitForFunction(() => !!window.soundLab);
+      await stale.goto(baseURL, { waitUntil: 'commit' });
+      await stale.locator('#scene[data-model] canvas').waitFor();
 
       await writer.locator('#mode').selectOption('2');
       await hidden(writer);
@@ -420,7 +421,7 @@ try {
       const [download] = await Promise.all([stale.waitForEvent('download'), stale.locator('#save-project').click()]);
       assert.equal(JSON.parse(await fs.readFile(await download.path(), 'utf8')).experiment.config.mode, 3);
       assert.equal(await writer.evaluate(key => localStorage.getItem(key), storageKey), latest, 'export from the stale tab changed the saved project');
-      await stale.reload();
+      await stale.reload({ waitUntil: 'commit' });
       await stale.waitForFunction(() => !!window.soundLab);
       assert.equal(await stale.locator('#mode').inputValue(), '2');
       assert.equal(await stale.locator('#storage-conflict').isVisible(), false);

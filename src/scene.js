@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import apparatusUrl from './assets/sound-apparatus.glb?url&no-inline';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { COMPONENTS, DEFAULT_VIEW, GEOMETRY as G, tubeLayout, particlePosition, probePosition, pressureColor, hollowTubeMesh } from './geometry.js';
-import { sleeveGeometry, boredBlockGeometry, supportBodyGeometry, probeBodyGeometry, collarSaddleGeometry, capGeometry, capSealGeometry, turnedGeometry } from './geometry-meshes.js';
+import { COMPONENTS, DEFAULT_VIEW, GEOMETRY as G, tubeLayout, particlePosition, probePosition, pressureColor } from './geometry.js';
 import './scene.css';
 
 const V = value => new THREE.Vector3(...value);
@@ -14,17 +14,24 @@ const TAU = Math.PI * 2;
 const MARKER_COUNT = 33;
 const TRACER_OFFSETS = [[-.006, -.008], [0, 0], [.006, .008]];
 const FIELD_COLORS = { pressure: '#88d9f4', displacement: '#ffc17a', particle: '#fff3d6' };
-const STAGE_COLOR = '#202e36';
+const STAGE_COLOR = '#17252d';
+const VIRTUAL_PARTS = new Set(['probe-tip', 'probe-cable', 'particles']);
+
+export async function loadApparatus() {
+  const { scene } = await new GLTFLoader().loadAsync(apparatusUrl);
+  return scene.getObjectByName('AcousticBench');
+}
 
 export class SoundScene {
-  constructor(container, { onSelect = () => {}, onCameraChange = () => {} } = {}) {
+  constructor(container, apparatus, { onSelect = () => {}, onCameraChange = () => {} } = {}) {
+    if (!apparatus) throw new Error('실험 장치 모델을 찾지 못했습니다.');
     this.container = container; this.onSelect = onSelect; this.onCameraChange = onCameraChange;
     this.components = new Map(); this.geometries = new Set(); this.materials = new Set(); this.textures = new Set();
     this.view = structuredClone(DEFAULT_VIEW); this.updating = true; this.layout = tubeLayout(.6, 'open-open'); this.inspection = null;
     container.classList.add('sound-scene');
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.7)); this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.03;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.08;
     this.renderer.transmissionResolutionScale = .85;
     this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.domElement.setAttribute('aria-label', '속이 빈 관과 끝마개, 가상 탐침, 종방향 공기 운동의 3D 실험대');
@@ -40,76 +47,89 @@ export class SoundScene {
     this.controls.addEventListener('change', this.controlsChanged);
     const room = new RoomEnvironment(), pmrem = new THREE.PMREMGenerator(this.renderer);
     this.environment = pmrem.fromScene(room, .04); room.dispose(); pmrem.dispose();
-    this.scene.environment = this.environment.texture; this.scene.environmentIntensity = .9;
-    this.scene.add(new THREE.HemisphereLight('#dcefff', '#26323a', 1.55));
-    const key = new THREE.DirectionalLight('#fff1d9', 3); key.position.set(-.6, 1.2, .72); key.castShadow = true;
+    this.scene.environment = this.environment.texture; this.scene.environmentIntensity = 1.12;
+    this.scene.add(new THREE.HemisphereLight('#d9efff', '#46515b', 1.65));
+    const key = new THREE.DirectionalLight('#fff2dd', 2.75); key.position.set(-.85, 1.2, .9); key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048); Object.assign(key.shadow.camera, { left: -.95, right: .95, top: .65, bottom: -.65, near: .1, far: 5 }); key.shadow.normalBias = .00035; this.scene.add(key);
-    const rim = new THREE.DirectionalLight('#a4d6ff', 2.7); rim.position.set(.8, .6, -1.2); this.scene.add(rim);
-    this.root = new THREE.Group(); this.scene.add(this.root);
-    this.makeMaterials(); for (const part of COMPONENTS) this.part(part.id);
-    this.buildStage(); this.buildBench(); this.buildTube(); this.buildSupports(); this.buildCap(); this.buildProbe(); this.buildReadout(); this.buildField(); this.buildOverlay();
+    const rim = new THREE.DirectionalLight('#a3dbff', 2.35); rim.position.set(.8, .6, -1.2); this.scene.add(rim);
+    this.root = apparatus; this.scene.add(this.root);
+    for (const part of COMPONENTS) this.part(part.id);
+    this.bindApparatus();
+    this.cableMaterial = this.material({ color: '#1c272c', metalness: .12, roughness: .65 });
+    this.buildStage(); this.buildScaleFace(); this.buildProbeOverlay(); this.buildDisplayFace(); this.buildField(); this.buildOverlay();
     this.applyLayout(this.layout); this.identifyMeshes(); this.buildPointer();
     this.resizeObserver = new ResizeObserver(() => this.resize()); this.resizeObserver.observe(container); this.resize();
     this.updating = false; this.resetCamera();
   }
   material(values) { const material = new THREE.MeshStandardMaterial({ metalness: .72, roughness: .33, ...values }); this.materials.add(material); return material; }
-  makeMaterials() {
-    const glass = new THREE.MeshPhysicalMaterial({ color: '#e1f1f3', metalness: 0, roughness: .035, transmission: 1, thickness: G.tube.outerRadiusM - G.tube.innerRadiusM, ior: 1.43, attenuationColor: '#c7e7ed', attenuationDistance: .036, clearcoat: .7, clearcoatRoughness: .06 });
-    this.materials.add(glass);
-    const toolMarks = this.canvasTexture(16, 256, THREE.NoColorSpace);
-    for (let y = 0; y < 256; y++) {
-      const value = Math.round(125 + 35 * Math.cos(y * 1.7) + 19 * Math.cos(y * .61));
-      toolMarks.context.fillStyle = `rgb(${value} ${value} ${value})`;
-      toolMarks.context.fillRect(0, y, 16, 1);
+  part(id) {
+    let node = this.root.getObjectByName(id);
+    if (!node) {
+      if (!VIRTUAL_PARTS.has(id)) throw new Error(`GLB 부품 누락: ${id}`);
+      node = new THREE.Group(); node.name = id; this.root.add(node);
     }
-    this.mat = {
-      glass, steel: this.material({ color: '#bccbd2', metalness: .96, roughness: .22 }),
-      machined: this.material({ color: '#c4cdd1', metalness: .85, roughness: .32, bumpMap: toolMarks.texture, bumpScale: .00012 }),
-      dark: this.material({ color: '#28424e', metalness: .5, roughness: .49 }), base: this.material({ color: '#263c48', metalness: .35, roughness: .48 }),
-      black: this.material({ color: '#1c272c', metalness: .26, roughness: .49 }), rubber: this.material({ color: '#161d21', metalness: .02, roughness: .92 }),
-      seal: this.material({ color: '#874936', metalness: .05, roughness: .74 }), brass: this.material({ color: '#bd9961', metalness: .73, roughness: .35 }),
-    };
+    node.userData.partId = id;
+    this.components.set(id, { ...COMPONENTS.find(part => part.id === id), node, anchor: new THREE.Vector3() });
   }
-  part(id) { const node = new THREE.Group(); node.name = id; node.userData.partId = id; this.root.add(node); this.components.set(id, { ...COMPONENTS.find(part => part.id === id), node, anchor: new THREE.Vector3() }); return node; }
+  bindApparatus() {
+    const bind = name => {
+      const node = this.root.getObjectByName(name);
+      if (!node) throw new Error(`GLB 노드 누락: ${name}`);
+      return node;
+    };
+    const sides = ['Left', 'Right'];
+    this.bench = bind('BenchDeck');
+    this.feet = sides.flatMap(side => ['Front', 'Back'].map(end => bind(`Foot${side}${end}`)));
+    this.rails = ['RailRear', 'RailFront'].map(bind);
+    this.guideRail = bind('ProbeGuide');
+    this.railBrackets = sides.map(side => bind(`RailBracket${side}`));
+    this.scaleBacking = bind('ScaleBacking');
+    this.scaleMounts = sides.map(side => bind(`ScaleMount${side}`));
+    this.tubeFull = bind('TubeFull'); this.tubeCut = bind('TubeCut');
+    this.tubeFull.visible = false;
+    this.collars = sides.map(side => ({
+      group: bind(`Collar${side}`), full: bind(`Collar${side}Full`), cut: bind(`Collar${side}Cut`),
+    }));
+    this.supportDetails = sides.map(side => ({
+      id: `${side.toLowerCase()}-support`, body: bind(`${side}SupportBody`), saddle: bind(`${side}Saddle`),
+      bushes: ['Rear', 'Front'].map(end => bind(`${side}Bush${end}`)),
+    }));
+    this.capDisk = bind('CapDisk'); this.capSeal = bind('CapSeal');
+    this.probeBody = bind('ProbeBody'); this.probeBush = bind('ProbeBush'); this.probePost = bind('ProbePost');
+    this.probeArm = bind('ProbeArm'); this.probeBoom = bind('ProbeBoom');
+    const anchors = {
+      'bench-base': [0, .035, .208], rail: [0, G.rails.centerY, .075], scale: [0, .086, .10],
+      'tube-wall': [0, G.tube.innerRadiusM * .5, -G.tube.innerRadiusM * .84],
+      'left-support': [0, .100, .021], 'right-support': [0, .100, .021],
+      'end-cap': [-.030, .004, .009], 'cap-stand': [0, .045, .18],
+      'probe-carriage': [0, .062, G.guide.centerZ - .017], readout: [0, .012, .056],
+    };
+    for (const [id, anchor] of Object.entries(anchors)) this.anchor(id, anchor);
+    for (const [id, part] of this.components) {
+      if (VIRTUAL_PARTS.has(id)) continue;
+      const materials = new Map();
+      part.node.traverse(mesh => {
+        if (!mesh.isMesh) return;
+        this.geometries.add(mesh.geometry);
+        if (!materials.has(mesh.material)) materials.set(mesh.material, mesh.material.clone());
+        mesh.material = materials.get(mesh.material);
+        mesh.castShadow = id !== 'tube-wall'; mesh.receiveShadow = id !== 'tube-wall';
+        this.materials.add(mesh.material);
+      });
+      for (const original of materials.keys()) original.dispose();
+    }
+  }
   node(id) { return this.components.get(id).node; }
   anchor(id, point) { this.components.get(id).anchor.set(...point); }
   mesh(geometry, material, parent, position, cloneMaterial = true) {
     this.geometries.add(geometry); const own = cloneMaterial ? material.clone() : material; this.materials.add(own);
     const mesh = new THREE.Mesh(geometry, own); mesh.castShadow = true; mesh.receiveShadow = true; if (position) mesh.position.set(...position); parent.add(mesh); return mesh;
   }
-  box(size, material, parent, position, radius = .001) { return this.mesh(new RoundedBoxGeometry(...size, 2, Math.min(radius, ...size.map(v => v / 3))), material, parent, position); }
-  cylinder(radius, height, material, parent, position, axis = 'y', segments = 48) {
-    const mesh = this.mesh(new THREE.CylinderGeometry(radius, radius, height, segments), material, parent, position);
-    if (axis === 'x') mesh.rotation.z = Math.PI / 2; else if (axis === 'z') mesh.rotation.x = Math.PI / 2; return mesh;
-  }
   ring(radius, wire, material, parent, position, axis = 'x') {
     const geometry = new THREE.TorusGeometry(radius, wire, 8, 64); if (axis === 'x') geometry.rotateY(Math.PI / 2); else if (axis === 'y') geometry.rotateX(Math.PI / 2);
     return this.mesh(geometry, material, parent, position);
   }
-  grip(radius, length, material, parent, position, axis) {
-    const geometry = new THREE.CylinderGeometry(radius, radius, length, 96);
-    const vertices = geometry.getAttribute('position');
-    for (let i = 0; i < vertices.count; i++) {
-      const x = vertices.getX(i), z = vertices.getZ(i);
-      const groove = 1 - .045 * (1 + Math.cos(24 * Math.atan2(x, z)));
-      vertices.setX(i, groove * x); vertices.setZ(i, groove * z);
-    }
-    geometry.computeVertexNormals();
-    if (axis === 'x') geometry.rotateZ(-Math.PI / 2); else geometry.rotateX(Math.PI / 2);
-    return this.mesh(geometry, material, parent, position);
-  }
   wire(points, radius, material, parent) { return this.mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.map(V)), 48, radius, 8, false), material, parent); }
-  bolt(parent, position) { this.cylinder(.0035, .003, this.mat.steel, parent, position, 'y', 6); this.cylinder(.0015, .0031, this.mat.black, parent, position, 'y', 6); }
-  surface(data) { const geometry = new THREE.BufferGeometry(); geometry.setAttribute('position', new THREE.Float32BufferAttribute(data.positions, 3)); geometry.setAttribute('normal', new THREE.Float32BufferAttribute(data.normals, 3)); geometry.computeBoundingBox(); return geometry; }
-  collarGeometry(cutaway) {
-    const data = hollowTubeMesh(.3, cutaway, 64);
-    for (let i = 0; i < data.positions.length; i += 3) {
-      data.positions[i] *= G.collar.widthM / .3;
-      const r = Math.hypot(data.positions[i + 1], data.positions[i + 2]), next = Math.abs(r - G.tube.innerRadiusM) < 1e-8 ? G.collar.innerRadiusM : G.collar.outerRadiusM;
-      data.positions[i + 1] *= next / r; data.positions[i + 2] *= next / r;
-    }
-    return this.surface(data);
-  }
   canvasTexture(width, height, colorSpace = THREE.SRGBColorSpace) {
     const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height;
     const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = colorSpace; this.textures.add(texture);
@@ -138,113 +158,13 @@ export class SoundScene {
     this.contactShadow.rotation.x = -Math.PI / 2;
     this.contactShadow.castShadow = this.contactShadow.receiveShadow = false;
   }
-  buildBench() {
-    const bench = this.node('bench-base');
-    this.bench = this.box([1, G.bench.size[1], G.bench.size[2]], this.mat.base, bench, G.bench.center, .005);
-    this.benchTrim = [-1, 1].map(side => this.box([.985, .0026, .002], this.mat.machined, bench, [0, .017, G.bench.center[2] + side * G.bench.size[2] / 2], .0006));
-    this.feet = [];
-    for (const side of [-1, 1]) for (const z of [-.13, .18]) {
-      const group = new THREE.Group(); group.userData.side = side; bench.add(group);
-      this.mesh(turnedGeometry([[-.004, 0], [-.004, .019], [-.0025, .023], [0, .023], [.004, .018], [.004, 0]], 48).rotateZ(Math.PI / 2), this.mat.rubber, group, [0, .0045, z]);
-      this.cylinder(.017, .002, this.mat.dark, group, [0, .0085, z]);
-      this.cylinder(.007, .0012, this.mat.black, group, [0, G.bench.topY, z]); this.bolt(group, [0, .035, z]); this.feet.push(group);
-    }
-    this.anchor('bench-base', [0, .035, .208]);
-    this.rails = []; const rail = this.node('rail');
-    for (const z of G.rails.z) { const mesh = this.cylinder(G.rails.radiusM, 1, this.mat.steel, rail, [0, G.rails.centerY, z], 'x', 64); this.rails.push(mesh); }
-    this.guideRail = this.cylinder(G.guide.radiusM, 1, this.mat.steel, rail, [0, G.guide.centerY, G.guide.centerZ], 'x', 64);
-    this.railBrackets = []; this.railBores = [];
-    for (const side of [-1, 1]) {
-      const group = new THREE.Group(); group.userData.side = side; rail.add(group);
-      for (const spec of [...G.rails.z.map(z => ({ z, y: G.rails.centerY, radius: G.rails.radiusM })), { z: G.guide.centerZ, y: G.guide.centerY, radius: G.guide.radiusM }]) {
-        const housing = this.mesh(boredBlockGeometry({ length: G.guide.bracketWidthM, bottom: G.bench.topY, top: spec.y + spec.radius + .006, halfWidth: spec.radius + .007, bores: [{ y: spec.y, radius: spec.radius }] }), this.mat.dark, group, [0, 0, spec.z]);
-        this.railBores.push({ mesh: housing, radius: spec.radius, y: spec.y, z: spec.z });
-        for (const x of [-.0105, .0105]) this.mesh(sleeveGeometry(spec.radius, spec.radius + .003, .001, .00015), this.mat.steel, group, [x, spec.y, spec.z]);
-      }
-      this.railBrackets.push(group);
-    }
-    this.anchor('rail', [0, G.rails.centerY, .075]);
-    const scale = this.node('scale'); this.scaleBacking = this.box([1, .025, .004], this.mat.machined, scale, [0, .086, .098], .0005);
-    const image = this.canvasTexture(1536, 96); Object.assign(this, { scaleContext: image.context, scaleTexture: image.texture });
-    this.scaleFace = this.mesh(new THREE.PlaneGeometry(1, .023), new THREE.MeshBasicMaterial({ map: image.texture, toneMapped: false }), scale, [0, .086, .1001], false);
+  buildScaleFace() {
+    const image = this.canvasTexture(1536, 96);
+    this.scaleContext = image.context; this.scaleTexture = image.texture;
+    this.scaleFace = this.mesh(new THREE.PlaneGeometry(1, .023), new THREE.MeshBasicMaterial({ map: image.texture, toneMapped: false }), this.node('scale'), [0, .086, .1001], false);
     this.scaleFace.castShadow = false;
-    this.scaleMounts = [-1, 1].map(() => this.box([.011, .014, .015], this.mat.dark, scale, [0, .076, .091], .001));
-    this.anchor('scale', [0, .086, .10]);
   }
-  buildTube() {
-    const node = this.node('tube-wall'); this.tubeFull = this.mesh(this.surface(hollowTubeMesh(1, false)), this.mat.glass, node);
-    this.tubeCut = this.mesh(this.surface(hollowTubeMesh(1, true)), this.mat.glass, node); this.tubeFull.visible = false;
-    for (const shell of [this.tubeFull, this.tubeCut]) { shell.castShadow = false; shell.receiveShadow = false; }
-    this.tubeLips = [];
-    for (const cutaway of [false, true]) {
-      const data = hollowTubeMesh(1, cutaway), endFaces = { positions: [], normals: [] };
-      for (let i = 0; i < data.normals.length; i += 9) {
-        if (Math.abs(data.normals[i]) !== 1) continue;
-        endFaces.positions.push(...data.positions.slice(i, i + 9)); endFaces.normals.push(...data.normals.slice(i, i + 9));
-      }
-      const lip = this.mesh(this.surface(endFaces), this.material({ color: '#a3c7cf', metalness: .48, roughness: .23, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }), node);
-      lip.castShadow = false; lip.userData.nonPickable = true; this.tubeLips.push(lip);
-    }
-    this.anchor('tube-wall', [0, G.tube.innerRadiusM * .5, -G.tube.innerRadiusM * .84]);
-    const collars = this.node('tube-collars'); this.collars = [];
-    for (let i = 0; i < 2; i++) {
-      const group = new THREE.Group(); collars.add(group); const full = this.mesh(this.collarGeometry(false), this.mat.steel, group), cut = this.mesh(this.collarGeometry(true), this.mat.steel, group);
-      for (const z of [-.028, .028]) { this.box([.030, .010, .011], this.mat.dark, group, [0, -.013, z]); this.bolt(group, [0, -.007, z]); }
-      this.collars.push({ group, full, cut });
-    }
-  }
-  buildSupports() {
-    this.supportDetails = [];
-    for (const id of ['left-support', 'right-support']) {
-      const node = this.node(id), body = this.mesh(supportBodyGeometry(), this.mat.dark, node), bushes = [];
-      for (const z of G.rails.z) bushes.push(this.mesh(sleeveGeometry(G.support.bushInnerRadiusM, G.support.bushOuterRadiusM, G.support.bushLengthM), this.mat.brass, node, [0, G.rails.centerY, z]));
-      this.box([.037, G.support.saddleBottomY - G.support.topY, .037], this.mat.dark, node, [0, (G.support.saddleBottomY + G.support.topY) / 2, 0], .0015);
-      const saddle = this.mesh(collarSaddleGeometry(), this.mat.black, node);
-      this.box([.031, .004, .039], this.mat.machined, node, [0, .1, 0], .0007);
-      this.box([.060, .002, .055], this.mat.rubber, node, [0, G.support.bottomY - .001, 0], .0004);
-      for (const z of [-.064, .064]) this.bolt(node, [0, G.support.topY + .0015, z]);
-      this.supportDetails.push({ id, body, bushes, saddle });
-      this.anchor(id, [0, .100, .021]);
-    }
-  }
-  buildCap() {
-    const cap = this.node('end-cap'), disk = capGeometry();
-    const face = this.canvasTexture(256, 256), { context } = face;
-    context.fillStyle = '#e2e2e2'; context.fillRect(0, 0, 256, 256);
-    for (let radius = 1; radius < 129; radius += .81) {
-      const shade = Math.round(215 + 11 * Math.sin(radius * 3.37) + 9 * Math.cos(radius * .49));
-      context.strokeStyle = `rgb(${shade} ${shade} ${shade})`;
-      context.lineWidth = radius % 9 < .6 ? .54 : .27;
-      context.beginPath(); context.arc(128, 128, radius, 0, TAU); context.stroke();
-    }
-    const uv = disk.getAttribute('uv'), position = disk.getAttribute('position');
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, .5 + position.getY(i) / (2 * G.cap.radiusM), .5 + position.getZ(i) / (2 * G.cap.radiusM));
-    this.capDisk = this.mesh(disk, this.material({ color: '#cbd3d9', metalness: .83, roughness: .36, map: face.texture, bumpMap: face.texture, bumpScale: .00016 }), cap, null, false);
-    this.capSeal = this.mesh(capSealGeometry(), this.mat.seal, cap);
-    this.cylinder(.011, .004, this.mat.steel, cap, [-.007, 0, 0], 'x');
-    this.cylinder(.008, .014, this.mat.machined, cap, [-.0125, 0, 0], 'x');
-    this.grip(.015, .010, this.mat.black, cap, [-.0245, 0, 0], 'x');
-    this.cylinder(.012, .001, this.mat.machined, cap, [-.030, 0, 0], 'x');
-    this.anchor('end-cap', [-.030, .004, .009]);
-    const stand = this.node('cap-stand'), [width, height, depth] = G.capStand.size, [, y, z] = G.capStand.center;
-    this.box([width, height - .002, depth], this.mat.dark, stand, [0, y - .001, z], .002);
-    this.box([.055, .002, .041], this.mat.rubber, stand, [0, G.bench.topY + height - .001, z], .0004);
-    for (const x of [-.038, .038]) this.bolt(stand, [x, .0445, z]);
-    this.anchor('cap-stand', [0, .045, .18]);
-  }
-  buildProbe() {
-    const carriage = this.node('probe-carriage');
-    this.probeBody = this.mesh(probeBodyGeometry(), this.mat.dark, carriage, [0, 0, G.guide.centerZ]);
-    this.probeBush = this.mesh(sleeveGeometry(G.guide.bushInnerRadiusM, G.guide.bushOuterRadiusM, G.guide.bushLengthM), this.mat.steel, carriage, [0, G.guide.centerY, G.guide.centerZ]);
-    this.probePost = this.cylinder(.0037, 1, this.mat.steel, carriage, [0, .129, G.guide.centerZ]);
-    this.probeArm = new THREE.Group(); carriage.add(this.probeArm);
-    this.probeBoom = this.box([.010, .007, -G.guide.centerZ + .010], this.mat.dark, this.probeArm, [0, 0, G.guide.centerZ / 2], .001);
-    this.cylinder(.0055, .008, this.mat.machined, this.probeArm, [0, -.007, 0]);
-    this.cylinder(.0038, .002, this.mat.brass, this.probeArm, [0, -.012, 0]);
-    this.cylinder(.004, .005, this.mat.steel, carriage, [0, .076, G.guide.centerZ - .015], 'z');
-    this.grip(.009, .011, this.mat.brass, carriage, [0, .076, G.guide.centerZ - .021], 'z');
-    this.cylinder(.004, .010, this.mat.rubber, carriage, [0, .063, G.guide.centerZ - .017], 'z');
-    this.anchor('probe-carriage', [0, .062, G.guide.centerZ - .017]);
+  buildProbeOverlay() {
     const tip = this.node('probe-tip'), reticle = new THREE.MeshBasicMaterial({ color: '#fdd6a1', toneMapped: false });
     this.probeMarker = this.mesh(new THREE.OctahedronGeometry(.0032), reticle, tip, null, false);
     this.probeCircle = this.ring(.006, .00045, reticle, tip, [0, 0, 0], 'z');
@@ -257,16 +177,11 @@ export class SoundScene {
     this.anchor('probe-tip', [0, 0, 0]);
     this.anchor('probe-cable', [0, .045, -.133]);
   }
-  buildReadout() {
-    const readout = this.node('readout'); this.box(G.readout.size, this.mat.dark, readout, [0, 0, 0], .005);
-    this.box([.160, .053, .002], this.mat.black, readout, [0, .006, G.readout.size[2] / 2 + .0005], .002);
-    const image = this.canvasTexture(768, 256); this.displayContext = image.context; this.displayTexture = image.texture;
-    this.displayFace = this.mesh(new THREE.PlaneGeometry(.149, .047), new THREE.MeshBasicMaterial({ map: image.texture, toneMapped: false }), readout, [0, .006, .056], false);
+  buildDisplayFace() {
+    const image = this.canvasTexture(768, 256);
+    this.displayContext = image.context; this.displayTexture = image.texture;
+    this.displayFace = this.mesh(new THREE.PlaneGeometry(.149, .047), new THREE.MeshBasicMaterial({ map: image.texture, toneMapped: false }), this.node('readout'), [0, .006, .0562], false);
     this.displayFace.castShadow = false;
-    for (const x of [-.080, .080]) { this.cylinder(.003, .002, this.mat.steel, readout, [x, -.024, .055], 'z', 6); }
-    this.cylinder(.005, .007, this.mat.brass, readout, [-.078, .002, -.058], 'z');
-    for (let i = 0; i < 6; i++) this.box([.001, .018, .002], this.mat.black, readout, [.0945, -.008, -.019 + i * .006], .0001);
-    this.anchor('readout', [0, .012, .056]);
   }
   buildField() {
     const parent = this.node('particles');
@@ -300,12 +215,10 @@ export class SoundScene {
   applyLayout(layout) {
     this.layout = layout; this.bench.scale.x = layout.benchLengthM;
     this.contactShadow.scale.set(layout.benchLengthM + .24, G.bench.size[2] + .24, 1);
-    for (const trim of this.benchTrim) trim.scale.x = layout.benchLengthM;
-    for (const foot of this.feet) foot.position.x = foot.userData.side * (layout.benchLengthM / 2 - .038);
-    for (const rail of [...this.rails, this.guideRail]) rail.scale.y = layout.railLengthM;
-    for (const bracket of this.railBrackets) bracket.position.x = bracket.userData.side * (layout.railLengthM / 2 - .012);
+    for (const foot of this.feet) foot.position.x = (foot.name.startsWith('FootLeft') ? -1 : 1) * (layout.benchLengthM / 2 - .038);
+    for (const rail of [...this.rails, this.guideRail]) rail.scale.x = layout.railLengthM;
+    for (const bracket of this.railBrackets) bracket.position.x = (bracket.name.endsWith('Left') ? -1 : 1) * (layout.railLengthM / 2 - .012);
     this.node('tube-wall').position.set(...layout.center); this.tubeFull.scale.x = this.tubeCut.scale.x = layout.lengthM;
-    for (const lip of this.tubeLips) lip.scale.x = layout.lengthM;
     this.node('left-support').position.x = layout.supportXs[0]; this.node('right-support').position.x = layout.supportXs[1];
     for (const [i, collar] of this.collars.entries()) collar.group.position.set(layout.supportXs[i], layout.collarY, 0);
     this.anchor('tube-collars', [layout.supportXs[0], layout.collarY + .024, -.010]);
@@ -330,7 +243,7 @@ export class SoundScene {
     if (key !== this.wireKey) {
       if (this.probeWire) { this.probeWire.geometry.dispose(); this.geometries.delete(this.probeWire.geometry); this.probeWire.material.dispose(); this.materials.delete(this.probeWire.material); this.probeWire.removeFromParent(); }
       const end = this.layout.readoutCenter, points = [[x, .063, G.guide.centerZ - .016], [x, .041, -.166], [x * .6 + end[0] * .4, .037, -.167], [end[0] - .10, .036, -.115], [end[0] - .107, .039, .035], [end[0] - .078, end[1] + .002, end[2] - .058]];
-      this.probeWire = this.wire(points, .0014, this.mat.black, this.node('probe-cable')); this.probeWire.userData.partId = 'probe-cable'; this.anchor('probe-cable', points[2]); this.wireKey = key;
+      this.probeWire = this.wire(points, .0014, this.cableMaterial, this.node('probe-cable')); this.probeWire.userData.partId = 'probe-cable'; this.anchor('probe-cable', points[2]); this.wireKey = key; this.highlightedPart = null;
     }
   }
   updateField(snapshot) {
@@ -403,7 +316,6 @@ export class SoundScene {
     for (const [id, part] of this.components) part.node.visible = !allowed || allowed.has(id);
     this.ground.visible = !this.inspection;
     const cut = this.view.cutaway || definition?.kind === 'tube' || definition?.kind === 'collar'; this.tubeCut.visible = cut; this.tubeFull.visible = !cut;
-    this.tubeLips[0].visible = !cut; this.tubeLips[1].visible = cut;
     for (const [i, collar] of this.collars.entries()) { collar.group.visible = definition?.kind !== 'collar' || i === 0; collar.cut.visible = cut; collar.full.visible = !cut; }
     this.capSeal.position.x = definition?.kind === 'cap' ? .003 : 0;
     this.note.hidden = Boolean(this.inspection); this.readout.hidden = Boolean(this.inspection);
@@ -436,7 +348,21 @@ export class SoundScene {
   getInspection() { if (!this.inspection) return null; const { kind, note } = this.inspectionDefinition(this.inspection.id); return { id: this.inspection.id, kind, note }; }
   getProjectCameraState() { return this.inspection ? structuredClone(this.inspection.original.camera) : this.getCameraState(); }
   identifyMeshes() { this.root.traverse(object => { let ancestor = object; while (ancestor && !ancestor.userData.partId) ancestor = ancestor.parent; if (ancestor) object.userData.partId = ancestor.userData.partId; }); }
-  highlight() { this.root.traverse(object => { if (object.isMesh && !object.isInstancedMesh && object.material?.emissive) { const selected = object.userData.partId === this.view.selectedPart; object.material.emissive.set(selected ? '#304e5a' : '#000000'); object.material.emissiveIntensity = selected ? .19 : 0; } }); }
+  highlight() {
+    if (this.highlightedPart === this.view.selectedPart) return;
+    this.highlightedPart = this.view.selectedPart;
+    for (const [id, part] of this.components) part.node.traverse(object => {
+      const material = object.isMesh && !object.isInstancedMesh && object.material;
+      if (!material?.emissive) return;
+      material.userData.baseEmission ??= [material.emissive.clone(), material.emissiveIntensity];
+      const [emissive, intensity] = material.userData.baseEmission;
+      material.emissive.copy(emissive);
+      material.emissiveIntensity = intensity;
+      if (id === this.highlightedPart && emissive.getHex() === 0) {
+        material.emissive.set('#497695'); material.emissiveIntensity = .27;
+      }
+    });
+  }
   select(id) { if (!this.components.has(id)) return; this.view.selectedPart = id; this.highlight(); this.render(); this.onSelect(id); }
   actuallyVisible(object) { for (let node = object; node; node = node.parent) if (!node.visible) return false; return true; }
   buildPointer() {
@@ -540,7 +466,7 @@ export class SoundScene {
   resetCamera(preset = 'iso') {
     if (this.inspection) this.endInspection();
     this.focusContext = null; if (preset === 'cap') return this.focusPart('end-cap'); if (!['iso', 'side'].includes(preset)) return false;
-    return this.fit(COMPONENTS.filter(part => part.id !== 'probe-cable').map(part => part.id), preset === 'side' ? [.04, .13, 1] : [.42, .53, 1], .77);
+    return this.fit(COMPONENTS.filter(part => part.id !== 'probe-cable').map(part => part.id), preset === 'side' ? [.04, .13, 1] : [.38, .57, 1], .79);
   }
   focusPart(id) {
     if (this.inspection) this.endInspection();
@@ -577,7 +503,7 @@ export class SoundScene {
       const color = new THREE.Color().fromBufferAttribute(ribbonColor, vertex), position = world(this.pressureRibbon, [ribbonPosition.getX(vertex), ribbonPosition.getY(vertex), ribbonPosition.getZ(vertex)]);
       actualColors.push('#' + color.getHexString()); pressureSamples.push({ world: position, color: actualColors.at(-1) });
     }
-    return { ready: !!this.snapshot, componentCount: this.components.size, lengthM: xmax - xmin, innerRadiusM: rmin, outerRadiusM: rmax,
+    return { ready: !!this.snapshot, apparatus: this.root.name, probePostWorld: world(this.probePost), componentCount: this.components.size, lengthM: xmax - xmin, innerRadiusM: rmin, outerRadiusM: rmax,
       tube: { lengthM: xmax - xmin, innerRadiusM: rmin, outerRadiusM: rmax, left: world(tube, [-.5, 0, 0]), right: world(tube, [.5, 0, 0]), center: world(this.node('tube-wall')) },
       capClosed: this.layout.capClosed, capFaceWorld: capFace, probeWorld: probe, probePositionM: this.snapshot ? probe[0] + this.snapshot.config.lengthM / 2 : null,
       particlePositions, nodeMarkers: ringPositions, cutaway: this.tubeCut.visible, exploded: this.view.exploded, tubeOffsetY: this.node('tube-wall').position.y - G.tube.centerY,

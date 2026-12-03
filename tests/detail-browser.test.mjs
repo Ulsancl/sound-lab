@@ -98,7 +98,7 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   page.on('request', request => { if (/^https?:/.test(request.url()) && new URL(request.url()).hostname !== '127.0.0.1') externalRequests.push(request.url()); });
-  await page.goto('http://127.0.0.1:5246/'); await page.waitForFunction(() => window.soundLab?.sceneDebug()?.ready);
+  await page.goto('http://127.0.0.1:5246/', { waitUntil: 'commit' }); await page.waitForFunction(() => window.soundLab?.sceneDebug()?.ready);
   await check('new panel distinguishes instantaneous amplitude, cycle RMS and whole-column energy while paused', async () => {
     const { s, d } = await parity(); assert.equal(s.running, false); assert.equal(d.probe.pressureRelative, 1);
     near(d.probe.pressureRmsRelative, Math.SQRT1_2); assert.equal(d.energy.probeTotal, 1);
@@ -227,7 +227,7 @@ try {
     const pending = page.waitForEvent('download'); await page.locator('#save-project').click(); const download = await pending;
     const filename = path.join(output, 'inspection-original.sound.json'); await download.saveAs(filename);
     assert.deepEqual(JSON.parse(await fs.readFile(filename, 'utf8')), before); assert.equal((await inspection()).id, 'probe-carriage');
-    await page.reload(); await page.waitForFunction(() => window.soundLab?.sceneDebug()?.ready);
+    await page.reload({ waitUntil: 'commit' }); await page.waitForFunction(() => window.soundLab?.sceneDebug()?.ready);
     assert.equal(await inspection(), null); assert.deepEqual(await project(), before);
     await page.locator('#inspect-part').click(); await page.locator('#project-file').setInputFiles(filename);
     await page.waitForFunction(() => window.soundLab.getInspection() === null && !document.querySelector('#save-project').disabled);
