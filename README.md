@@ -2,7 +2,7 @@
 
 관 속 공기의 축방향 왕복 운동과 압력의 정상파를 관찰하는 한국어 교육용 실험 앱입니다. 길이·끝마개·고유모드를 바꾸고, 구조를 해부하듯 살펴보며 수치와 파형을 비교합니다.
 
-[Windows 설치 파일](https://github.com/Ulsancl/sound-lab/releases/latest)과 [설치·업데이트 안내](docs/desktop.md)를 확인하세요. 버전별 실제 검증·배포 상태는 릴리스 기록을 따릅니다.
+[Windows 설치 파일](https://github.com/Ulsancl/sound-lab/releases/latest)과 [설치·업데이트 안내](docs/desktop.md)를 확인하세요. [1.2.0 Windows 후보 변경 사항](docs/release-1.2.0.md)에서 v1.1.1 이후의 기능과 검증 절차를 확인할 수 있습니다.
 
 ![Sound Lab의 정상파 관찰 화면](docs/assets/sound-lab.png)
 
@@ -33,9 +33,9 @@ npm run dev
 
 `npm run build`는 웹 산출물을 만들고 `npm run desktop`은 로컬 데스크톱 앱을 엽니다. 빌드 후 `npm run test:timeline`으로 GLB 로딩과 시간 탐색을 확인합니다. 개발 서버 대상으로 실행하려면 `npm run test:timeline -- --dev`를 사용합니다. 네이티브 검사는 `node scripts/desktop.mjs prepare-test` 후 `npm run test:desktop`을 사용합니다. 브라우저·네이티브 검사는 동시에 실행하지 않습니다.
 
-Windows CI는 잠긴 의존성 설치 → 순수 검사 → 웹 빌드 → 브라우저 → 소비자 관찰 → 상세 관찰 → 소스 네이티브 → 패키징 → 독립 실행 파일 네이티브 순서입니다. 설치 파일 해시·고지를 확인하고 실패 자료를 보관합니다. 릴리스 게시는 자동으로 실행하지 않습니다. CI의 가상 GPU 결과와 실제 하드웨어 결과는 구분합니다.
+Windows CI는 잠긴 의존성 설치 → 순수 검사 → 웹 빌드 → 브라우저 → 소비자 관찰 → 상세 관찰 → 소스 네이티브 → 패키징 → NSIS로 설치한 앱의 오프라인 타임라인 → 독립 실행 파일 네이티브 순서입니다. 설치 파일 해시·고지를 확인하고 실패 자료를 보관합니다. 릴리스 게시는 자동으로 실행하지 않습니다. CI의 가상 GPU 결과와 실제 하드웨어 결과는 구분합니다.
 
-`npm run package:desktop`은 Windows x64 설치 파일과 SHA-256을 만듭니다. 설치 앱 실행에는 Node.js나 개발 서버가 필요하지 않습니다. 개발 의존성 설치는 인터넷을 사용할 수 있습니다. 코드 서명과 자동 업데이트는 제공하지 않습니다. 대상은 Windows 11 x64이며 실제 호환성·설치·업데이트 결과는 해당 릴리스 기록을 따릅니다.
+`npm run package:desktop`은 Windows x64 설치 파일과 SHA-256을 만듭니다. 설치 앱 실행에는 Node.js나 개발 서버가 필요하지 않습니다. 개발 의존성 설치는 인터넷을 사용할 수 있습니다. CI 후보는 미서명입니다. 공개용 파일은 승인된 Authenticode 서명을 검증한 후 수동으로 배포합니다. 대상은 Windows 11 x64이며 실제 호환성·설치·업데이트 결과는 해당 릴리스 기록을 따릅니다.
 
 - [모형과 원리 출처](docs/model.md), [구조](docs/anatomy.md), [세 실험](docs/experiments.md)
 - [저장과 복원](docs/storage.md), [Windows 앱](docs/desktop.md), [로컬 자료와 개인정보](docs/privacy.md)

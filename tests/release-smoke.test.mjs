@@ -2,16 +2,18 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { getCurrentFuseWire, FuseV1Options } from '@electron/fuses';
+import { chromium } from 'playwright';
 import { root } from '../scripts/build-web.mjs';
-import { stagingDirectory } from '../scripts/safe-files.mjs';
+import { artifactDirectory, stagingDirectory } from '../scripts/safe-files.mjs';
 import { verifySignatures } from '../scripts/verify-release.mjs';
 import { powershellPath, powershellArgs } from '../desktop/windows-powershell.cjs';
 
 const version = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8')).version;
 const release = path.join(root, 'release', 'windows');
-const executable = path.join(release, 'win-unpacked', 'Sound Lab.exe');
+const executable = process.argv[2] ?? path.join(release, 'win-unpacked', 'Sound Lab.exe');
 const installer = path.join(release, `Sound-Lab-Setup-${version}.exe`);
 assert.throws(() => verifySignatures([installer]), /valid timestamped Authenticode signature is required/);
 
@@ -25,21 +27,59 @@ for (const fuse of ['EnableEmbeddedAsarIntegrityValidation', 'OnlyLoadAppFromAsa
 }
 
 const profile = stagingDirectory(root);
-const child = spawn(executable, [], { cwd: path.dirname(executable),
-  env: { ...process.env, SOUND_LAB_DATA_DIR: profile }, stdio: 'ignore' });
+const output = artifactDirectory(root, path.join(root, 'output/release-smoke'));
+const child = spawn(executable, ['--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0'], {
+  cwd: path.dirname(executable), env: { ...process.env, SOUND_LAB_DATA_DIR: profile },
+  stdio: ['ignore', 'ignore', 'pipe'],
+});
+const lines = createInterface({ input: child.stderr });
 const exit = new Promise((resolve, reject) => { child.once('error', reject); child.once('exit', resolve); });
-// Observe failures both during startup and during orderly close.
-exit.catch(() => {});
+let browser;
 try {
-  const log = path.join(profile, 'desktop.log');
-  let loaded = false;
-  for (let attempt = 0; attempt < 100 && !loaded; attempt++) {
-    assert.equal(child.exitCode, null, 'Production executable must stay running');
-    const value = await fs.readFile(log, 'utf8').catch(error => { if (error.code === 'ENOENT') return ''; throw error; });
-    loaded = value.includes(`Loaded ${version}`);
-    if (!loaded) await Promise.race([delay(150), exit]);
-  }
-  assert.ok(loaded, 'Production executable must load the offline bundle with ASAR checks enabled');
+  const endpoint = await Promise.race([
+    new Promise(resolve => lines.on('line', line => {
+      const match = /^DevTools listening on (ws:\/\/127\.0\.0\.1:\d+\/\S+)$/.exec(line);
+      if (match) resolve(match[1]);
+    })),
+    exit.then(code => { throw new Error(`App exited during startup: ${code}`); }),
+    delay(45000, null, { ref: false }).then(() => { throw new Error('Timed out waiting for the app renderer'); }),
+  ]);
+  browser = await chromium.connectOverCDP(endpoint, { timeout: 15000 });
+  const context = browser.contexts()[0];
+  const page = context.pages()[0] ?? await context.waitForEvent('page', { timeout: 30000 });
+  const errors = [], externalRequests = [];
+  page.on('pageerror', error => errors.push(error.message));
+  context.on('request', request => {
+    if (/^https?:/.test(request.url())) externalRequests.push(request.url());
+  });
+  page.setDefaultTimeout(45000);
+  await page.waitForURL('app://sound/', { waitUntil: 'commit' });
+  await page.locator('#scene[data-model="AcousticBench"] canvas').waitFor();
+  assert.ok((await page.locator('footer').innerText()).includes(`Sound Lab ${version}`));
+  assert.equal(await page.evaluate(() => window.soundDesktop?.isDesktop && !window.soundLab), true);
+  assert.ok((await fs.readFile(path.join(profile, 'desktop.log'), 'utf8')).includes(`Loaded ${version}`));
+
+  await context.setOffline(true);
+  assert.equal(await page.evaluate(() => navigator.onLine), false);
+  const play = page.locator('#timeline-play'), seek = page.locator('#timeline-seek');
+  await page.locator('#timeline-reset').click();
+  await page.locator('#timeline-speed').selectOption('2');
+  await play.click();
+  await page.waitForFunction(() => document.querySelector('#timeline-seek').valueAsNumber >= 1);
+  await play.click();
+  const start = Number(await seek.getAttribute('min')), end = Number(await seek.getAttribute('max'));
+  assert.ok(end - start >= 1);
+  const rewound = Math.round((start + end) * 50) / 100;
+  await seek.fill(String(rewound));
+  assert.equal(await page.locator('#timeline-time').textContent(), `${rewound.toFixed(2)} s`);
+  assert.equal(await play.textContent(), '재생');
+  await page.locator('#timeline').screenshot({ path: path.join(output, 'offline-timeline.png') });
+  await play.click();
+  await page.waitForFunction(previous => document.querySelector('#timeline-seek').valueAsNumber > previous + .25, rewound);
+  await play.click();
+  const resumed = Number(await seek.inputValue());
+  assert.deepEqual(errors, []);
+  assert.deepEqual(externalRequests, []);
   const close = spawnSync(powershellPath(), powershellArgs(`
     $ErrorActionPreference = 'Stop'
     $app = [Diagnostics.Process]::GetProcessById([int][Console]::In.ReadToEnd())
@@ -56,9 +96,15 @@ try {
   finally { if (exited === 'timeout') child.kill(); }
   assert.equal(exited, 0, 'Production executable must close normally');
   await fs.access(path.join(profile, 'window.json'));
-  console.log('Production fuses, offline bundle startup, window save and unsigned release rejection passed.');
+  await fs.writeFile(path.join(output, 'result.json'), JSON.stringify({
+    version, executable, model: 'AcousticBench', offline: true, playbackRate: 2,
+    endSeconds: end, rewoundSeconds: rewound, resumedSeconds: resumed, errors, externalRequests, exitCode: exited,
+  }, null, 2));
+  console.log(`Sound Lab ${version}: production fuses, offline playback, seek, resume, native close and unsigned release gate passed.`);
 } finally {
   if (child.exitCode === null && child.signalCode === null) child.kill();
   await exit.catch(() => {});
+  lines.close();
+  await browser?.close().catch(() => {});
   await fs.rm(profile, { recursive: true, force: true });
 }

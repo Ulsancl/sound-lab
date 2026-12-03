@@ -68,9 +68,19 @@ jobs:
           npm run test:desktop
       - name: Package Windows installer
         run: npm run package:desktop
-      - name: Verify production executable and unsigned release gate
-        timeout-minutes: 2
-        run: node tests/release-smoke.test.mjs
+      - name: Install the Windows candidate and verify offline timeline playback
+        timeout-minutes: 5
+        run: |
+          $version = (Get-Content -Raw -LiteralPath 'package.json' | ConvertFrom-Json).version
+          $installer = Join-Path $env:GITHUB_WORKSPACE "release/windows/Sound-Lab-Setup-$version.exe"
+          $installDir = Join-Path $env:RUNNER_TEMP 'Installed Sound Lab'
+          if (Test-Path -LiteralPath $installDir) { throw 'Expected a fresh install directory' }
+          $setup = Start-Process -FilePath $installer -ArgumentList '/S', '/currentuser', "/D=$installDir" -WindowStyle Hidden -PassThru -Wait
+          if ($setup.ExitCode -ne 0) { throw "NSIS installation failed with exit code $($setup.ExitCode)" }
+          $installedAsar = Get-FileHash -LiteralPath (Join-Path $installDir 'resources/app.asar')
+          $builtAsar = Get-FileHash -LiteralPath 'release/windows/win-unpacked/resources/app.asar'
+          if ($installedAsar.Hash -cne $builtAsar.Hash) { throw 'Installed ASAR differs from packaged ASAR' }
+          node tests/release-smoke.test.mjs (Join-Path $installDir 'Sound Lab.exe')
       - name: Verify independent desktop executable
         timeout-minutes: 10
         run: |
@@ -117,6 +127,7 @@ jobs:
             output/detail-browser/*.json
             output/detail-browser/*.png
             output/timeline/**/*.png
+            output/release-smoke/*
             output/desktop*/result.json
             output/desktop*/failure.json
             output/desktop*/failure.png
