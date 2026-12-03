@@ -100,10 +100,11 @@ async function waitAutosave(page, values, temperature) {
   return page.evaluate(key => JSON.parse(localStorage.getItem(key)), key);
 }
 
-async function fileDialog(page, pid, action) {
+async function fileDialog(page, pid, action, documentPath) {
   await Promise.all([
     run(powershellPath(), ['-NoProfile', '-NonInteractive', '-STA', '-File', path.resolve('tests/upgrade-file-dialog.ps1'),
-      '-AppPid', String(pid), '-DocumentPath', projectFile, '-DialogTitle', action === 'save' ? '소리 실험 저장' : '소리 실험 열기'], { windowsHide: true, timeout: 65000 }),
+      '-AppPid', String(pid), '-DocumentPath', documentPath, '-Action', action,
+      '-DialogTitle', action === 'save' ? '소리 실험 저장' : '소리 실험 열기'], { windowsHide: true, timeout: 65000 }),
     page.locator('#' + action + '-project').click(),
   ]);
   await page.waitForFunction(() => !document.querySelector('#save-project').disabled);
@@ -117,8 +118,15 @@ try {
       details.fileControls = await expectControls(page, fileCase);
       await page.waitForFunction(key => Boolean(JSON.parse(localStorage.getItem(key))?.comparison), key);
       const saved = await waitAutosave(page, fileCase);
-      await fileDialog(page, pid, 'save');
-      const bytes = await fs.readFile(projectFile);
+      const documents = (await run(powershellPath(), powershellArgs("[Environment]::GetFolderPath('MyDocuments')"), { windowsHide: true })).stdout.trim();
+      const before = await fs.readdir(documents);
+      await fileDialog(page, pid, 'save', documents);
+      await page.waitForFunction(() => document.querySelector('#toast')?.textContent.includes('저장했습니다'));
+      const created = (await fs.readdir(documents)).filter(name => !before.includes(name) && name.endsWith('.sound.json'));
+      assert.equal(created.length, 1, 'The old app must write one new project in its default Documents folder: ' + created);
+      details.documentPath = path.join(documents, created[0]);
+      const bytes = await fs.readFile(details.documentPath);
+      await fs.writeFile(projectFile, bytes, { flag: 'wx' });
       const project = JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, ''));
       assert.deepEqual(project.experiment, saved.experiment);
       assert.deepEqual(project.comparison, saved.comparison);
@@ -133,7 +141,7 @@ try {
     });
   } else {
     const previous = JSON.parse(await fs.readFile(path.join(output, '1.1.1.json'), 'utf8'));
-    const projectBytes = await fs.readFile(projectFile);
+    const projectBytes = await fs.readFile(previous.documentPath);
     assert.equal(hash(projectBytes), previous.fileHash);
     const original = JSON.parse(projectBytes.toString('utf8').replace(/^\uFEFF/, ''));
     await withInstalledApp('first-upgraded-session', async (page, context, pid) => {
@@ -144,7 +152,7 @@ try {
       assert.deepEqual(restored.comparison, previous.autosave.comparison);
       assert.equal(await page.locator('#timeline-time').textContent(), '0.00 s');
       assert.equal(await page.locator('#timeline-play').textContent(), '재생');
-      await fileDialog(page, pid, 'open');
+      await fileDialog(page, pid, 'open', previous.documentPath);
       const opened = await waitAutosave(page, fileCase, 20);
       details.reopenedFile = await expectControls(page, fileCase, 20);
       assert.deepEqual(opened.experiment, original.experiment);
@@ -178,7 +186,7 @@ try {
       details.candidateTemperatureRestart = await expectControls(page, fileCase, 31);
       await waitAutosave(page, fileCase, 31);
     });
-    details.fileHashAfter = hash(await fs.readFile(projectFile));
+    details.fileHashAfter = hash(await fs.readFile(previous.documentPath));
     assert.equal(details.fileHashAfter, previous.fileHash);
   }
   details.status = 'PASSED';

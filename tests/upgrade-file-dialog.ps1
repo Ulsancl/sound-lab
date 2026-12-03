@@ -1,4 +1,4 @@
-param([int]$AppPid, [string]$DocumentPath, [string]$DialogTitle)
+param([int]$AppPid, [string]$DocumentPath, [string]$DialogTitle, [string]$Action)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 Add-Type -TypeDefinition @'
@@ -36,18 +36,22 @@ do {
         if ([SoundFileDialog]::Class($handle) -ne '#32770' -or [SoundFileDialog]::Title($handle) -cne $DialogTitle) { continue }
         $dialog = $element::FromHandle($handle)
         $all = $dialog.FindAll($scope::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
-        $edit = $all | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit -and
-            ($_.Current.AutomationId -eq '1001' -or $_.Current.Name -match 'File name') } | Select-Object -First 1
         $accept = [SoundFileDialog]::GetDlgItem($handle, 1)
         if ($accept -eq [IntPtr]::Zero) { continue }
-        if ($edit) {
-            $value = $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-            $value.SetValue($DocumentPath)
-            if ($value.Current.Value -cne $DocumentPath) { throw 'Native filename field did not accept the path' }
-        } else {
-            $field = [SoundFileDialog]::Windows($handle) | Where-Object { [SoundFileDialog]::Class($_) -eq 'Edit' -and [SoundFileDialog]::GetDlgCtrlID($_) -eq 1001 } | Select-Object -First 1
-            if (!$field) { continue }
-            if ([SoundFileDialog]::SendMessage($field, 12, [IntPtr]::Zero, $DocumentPath) -eq [IntPtr]::Zero) { throw 'Native filename entry failed' }
+        if ($Action -eq 'open') {
+            $savedName = [IO.Path]::GetFileName($DocumentPath)
+            $withoutExtension = [IO.Path]::GetFileNameWithoutExtension($DocumentPath)
+            $item = $all | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::ListItem -and $_.Current.Name -in @($savedName,$withoutExtension) } | Select-Object -First 1
+            if ($item) {
+                $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+            } else {
+                $edit = $all | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit -and $_.Current.Name -match '^File name' } | Select-Object -First 1
+                if (!$edit) { continue }
+                $edit.SetFocus()
+                $value = $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+                $value.SetValue($DocumentPath)
+                if ($value.Current.Value -cne $DocumentPath) { throw 'Native filename field did not accept the path' }
+            }
         }
         if (![SoundFileDialog]::PostMessage($accept, 245, [IntPtr]::Zero, [IntPtr]::Zero)) { throw 'Native dialog confirmation failed' }
         Write-Output "Accepted $DialogTitle"
