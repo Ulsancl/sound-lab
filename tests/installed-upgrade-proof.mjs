@@ -103,7 +103,7 @@ async function waitAutosave(page, values, temperature) {
 async function fileDialog(page, pid, action) {
   await Promise.all([
     run(powershellPath(), ['-NoProfile', '-NonInteractive', '-STA', '-File', path.resolve('tests/upgrade-file-dialog.ps1'),
-      '-AppPid', String(pid), '-DocumentPath', projectFile], { windowsHide: true, timeout: 65000 }),
+      '-AppPid', String(pid), '-DocumentPath', projectFile, '-DialogTitle', action === 'save' ? '소리 실험 저장' : '소리 실험 열기'], { windowsHide: true, timeout: 65000 }),
     page.locator('#' + action + '-project').click(),
   ]);
   await page.waitForFunction(() => !document.querySelector('#save-project').disabled);
