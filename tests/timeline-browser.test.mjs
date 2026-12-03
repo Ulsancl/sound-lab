@@ -56,8 +56,14 @@ try {
   assert.ok(t >= 1.2 && Math.abs(t - elapsed * 2) < .20, `2× time ${t} vs wall ${elapsed}`);
   const seek = page.locator('#timeline-seek');
   const latest = await seek.getAttribute('max');
-  await seek.fill('0.5');
-  assert.match(await page.locator('#timeline-time').textContent(), /^0\.50 s$/);
+  const period = Number(await page.locator('#display-period').inputValue());
+  // A slow render can advance past the first cycle before the pause takes effect.
+  const cycleStart = Math.ceil(Number(await seek.getAttribute('min')) / period) * period;
+  const quarterCycle = cycleStart + period / 4;
+  const halfCycle = cycleStart + period / 2;
+  assert.ok(halfCycle <= Number(latest));
+  await seek.fill(String(quarterCycle));
+  assert.equal(await page.locator('#timeline-time').textContent(), `${quarterCycle.toFixed(2)} s`);
   assert.match(await page.locator('#timeline-event').textContent(), /속도 피크/);
   assert.equal(await page.locator('#probe-pressure').textContent(), '0.000');
   assert.equal(await page.locator('#probe-velocity').textContent(), '0.707');
@@ -68,7 +74,7 @@ try {
   assert.ok(Math.abs(Number(await dot.getAttribute('cy')) - (64 - 48 * Math.SQRT1_2)) < 1e-7);
   assert.equal(await seek.getAttribute('max'), latest);
   assert.equal(await page.locator('#timeline-play').textContent(), '재생');
-  await seek.fill('1');
+  await seek.fill(String(halfCycle));
   assert.equal(await page.locator('#probe-pressure').textContent(), '-0.707');
   assert.match(await page.locator('#timeline-event').textContent(), /극값/);
   assert.match(await page.locator('.timeline-trace.trace-pressure').getAttribute('d'), /^M.+L/);
@@ -78,7 +84,7 @@ try {
     assert.ok(Math.abs(debug.capFaceWorld[0] + .3) < 1e-6);
     assert.equal(debug.pressureSamples[64].color, pressureColor(-Math.SQRT1_2));
     assert.ok(Math.abs(debug.particlePositions.at(-1).world[0] - .306) < 1e-7);
-    await seek.fill('0.5');
+    await seek.fill(String(quarterCycle));
     const later = await page.evaluate(() => window.soundLab.sceneDebug());
     assert.equal(later.pressureSamples[64].color, pressureColor(0));
     assert.ok(Math.abs(later.particlePositions.at(-1).world[0] - .3) < 1e-7);
