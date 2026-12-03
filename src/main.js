@@ -23,7 +23,7 @@ let experiment = initialExperiment(DEFAULT_CONFIG), view = normalizeView(DEFAULT
 let displayPeriodS = DISPLAY_PERIOD_S.default;
 let scene = null, initialCamera = null, guide = null, previous = null, busy = false, restoring = false, chartDisplay = 'both';
 let running = false, frameId = null, lastTick = 0, lastPaint = 0, lastSave = 0;
-let saveTimer, toastTimer, recoveredRaw = null, storageBlocked = false;
+let saveTimer, toastTimer, recoveredRaw = null, lastStoredRaw = null, storageBlocked = false;
 const chart = new WaveChart($('#wave-chart'), $('#frequency-chart'));
 const narrowLayout = window.matchMedia('(max-width: 760px)');
 const partsDisclosure = $('#parts-disclosure'), lessonsDisclosure = $('#lessons-disclosure');
@@ -65,8 +65,16 @@ function beginInspection(id = view.selectedPart) {
 function endInspection() { scene?.endInspection?.(); refresh(); scheduleSave(); }
 function saveLocal() {
   clearTimeout(saveTimer); if (storageBlocked || restoring) return;
-  try { localStorage.setItem(STORAGE_KEY, serializeProject(capture())); text('#save-status', '이 기기에 자동 저장됨'); }
-  catch { text('#save-status', '자동 저장을 완료하지 못했습니다 · 파일로 보관하세요'); }
+  try {
+    const raw = serializeProject(capture());
+    const storedRaw = localStorage.getItem(STORAGE_KEY);
+    const conflict = storedRaw !== lastStoredRaw;
+    $('#storage-conflict').hidden = !conflict;
+    if (conflict) { text('#save-status', '자동 저장 일시 중지 · 현재 실험은 파일로 보관하세요'); return; }
+    if (raw !== storedRaw) localStorage.setItem(STORAGE_KEY, raw);
+    lastStoredRaw = raw;
+    text('#save-status', '이 기기에 자동 저장됨');
+  } catch { text('#save-status', '자동 저장을 완료하지 못했습니다 · 파일로 보관하세요'); }
 }
 function scheduleSave() { if (!restoring && !storageBlocked) { clearTimeout(saveTimer); saveTimer = setTimeout(saveLocal, 230); } }
 function protectOriginal(raw, future) {
@@ -78,6 +86,7 @@ function protectOriginal(raw, future) {
 }
 try {
   const raw = localStorage.getItem(STORAGE_KEY);
+  lastStoredRaw = raw;
   if (raw !== null) try {
     const saved = parseProject(raw); ({ experiment, comparison } = saved);
     ({ view, camera: initialCamera, displayPeriodS = DISPLAY_PERIOD_S.default } = saved.observation);
