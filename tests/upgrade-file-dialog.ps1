@@ -1,6 +1,7 @@
 param([int]$AppPid, [string]$DocumentPath, [string]$DialogTitle, [string]$Action)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type -AssemblyName System.Windows.Forms
 Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
@@ -15,6 +16,8 @@ public static class SoundFileDialog {
     [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr hwnd, int id);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr hwnd, uint msg, IntPtr param, string value);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
     public static string Title(IntPtr h) { var s=new StringBuilder(512); GetWindowText(h,s,s.Capacity); return s.ToString(); }
@@ -36,23 +39,23 @@ do {
         if ([SoundFileDialog]::Class($handle) -ne '#32770' -or [SoundFileDialog]::Title($handle) -cne $DialogTitle) { continue }
         $dialog = $element::FromHandle($handle)
         $all = $dialog.FindAll($scope::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+        if ($Action -eq 'open') {
+            # The hosted runner uses English Windows shell dialogs. Alt+N focuses File name.
+            # Confirm the exact native dialog owns the foreground before sending keyboard input.
+            [void][SoundFileDialog]::SetForegroundWindow($handle)
+            if ([SoundFileDialog]::GetForegroundWindow() -ne $handle) { continue }
+            [System.Windows.Forms.SendKeys]::SendWait('%n')
+            Start-Sleep -Milliseconds 250
+            [System.Windows.Forms.Clipboard]::SetText($DocumentPath)
+            [System.Windows.Forms.SendKeys]::SendWait('^a')
+            [System.Windows.Forms.SendKeys]::SendWait('^v')
+            Start-Sleep -Milliseconds 250
+            if ([SoundFileDialog]::GetForegroundWindow() -ne $handle) { throw 'Native dialog lost focus' }
+            [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+            return
+        }
         $accept = [SoundFileDialog]::GetDlgItem($handle, 1)
         if ($accept -eq [IntPtr]::Zero) { continue }
-        if ($Action -eq 'open') {
-            $savedName = [IO.Path]::GetFileName($DocumentPath)
-            $withoutExtension = [IO.Path]::GetFileNameWithoutExtension($DocumentPath)
-            $item = $all | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::ListItem -and $_.Current.Name -in @($savedName,$withoutExtension) } | Select-Object -First 1
-            if ($item) {
-                $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
-            } else {
-                $edit = $all | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit -and $_.Current.Name -match '^File name' } | Select-Object -First 1
-                if (!$edit) { continue }
-                $edit.SetFocus()
-                $value = $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-                $value.SetValue($DocumentPath)
-                if ($value.Current.Value -cne $DocumentPath) { throw 'Native filename field did not accept the path' }
-            }
-        }
         if (![SoundFileDialog]::PostMessage($accept, 245, [IntPtr]::Zero, [IntPtr]::Zero)) { throw 'Native dialog confirmation failed' }
         Write-Output "Accepted $DialogTitle"
         return
