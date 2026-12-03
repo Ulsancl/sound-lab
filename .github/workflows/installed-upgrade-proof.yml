@@ -1,0 +1,73 @@
+name: Verify published Sound Lab upgrade
+on:
+  push:
+    branches: [verify/sound-upgrade-111-to-120]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  upgrade:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24.19.0'
+      - name: Get the locked renderer test driver
+        run: npm ci --ignore-scripts --no-audit
+      - name: Verify the two original installers and their sidecars
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $candidate = 'c96c36a6c39297c31565a2800c06f8cf6ae58847'
+          $artifact = gh api repos/Ulsancl/sound-lab/actions/artifacts/15688497876 | ConvertFrom-Json
+          if ($artifact.expired -or $artifact.workflow_run.head_sha -cne $candidate -or $artifact.workflow_run.id -ne 47041084902) { throw 'Unexpected candidate artifact' }
+          $old = Join-Path $env:RUNNER_TEMP 'sound-111'
+          $new = Join-Path $env:RUNNER_TEMP 'sound-120'
+          gh release download v1.1.1 -R Ulsancl/sound-lab --pattern 'Sound-Lab-Setup-1.1.1.exe*' --dir $old
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          gh run download 47041084902 -R Ulsancl/sound-lab --name $artifact.name --dir $new
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $proof = New-Item -ItemType Directory -Path 'output/upgrade-proof' -Force
+          $inputs = foreach ($inputFile in @(
+            @{ dir=$old; name='Sound-Lab-Setup-1.1.1.exe'; sha='f9c66e51cd2c9a5b2c66395982848118b37997b64df685fe0b99c07ac7d07953'; source='https://github.com/Ulsancl/sound-lab/releases/tag/v1.1.1' },
+            @{ dir=$new; name='Sound-Lab-Setup-1.2.0.exe'; sha='5f4588f2ee74d4101249ff3b21ccc3869368d975f3dec3ff172d66e29d5f680d'; source='https://github.com/Ulsancl/sound-lab/actions/runs/47041084902/artifacts/15688497876' }
+          )) {
+            $file = Get-Item -LiteralPath (Join-Path $inputFile.dir $inputFile.name)
+            $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName).Hash.ToLowerInvariant()
+            $sidecar = [IO.File]::ReadAllText($file.FullName + '.sha256').TrimEnd([char]13,[char]10)
+            if ($sha -cne $inputFile.sha -or $sidecar -cne ($sha+'  '+$file.Name)) { throw "Installer checksum mismatch: $($file.Name)" }
+            [ordered]@{file=$file.Name; bytes=$file.Length; sha256=$sha; source=$inputFile.source}
+          }
+          $inputs | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $proof.FullName 'installer-inputs.json')
+      - name: Install the public version, save through its UI, then upgrade in place
+        run: |
+          $installDir = Join-Path $env:RUNNER_TEMP 'Installed Sound Lab'
+          $profile = Join-Path $env:APPDATA 'Sound Lab'
+          if ((Test-Path -LiteralPath $installDir) -or (Test-Path -LiteralPath $profile) -or $env:SOUND_LAB_DATA_DIR) { throw 'Expected a clean runner and the ordinary application profile' }
+          $evidence = @()
+          foreach ($version in @('1.1.1','1.2.0')) {
+            $setup = Join-Path $env:RUNNER_TEMP ('sound-' + $version.Replace('.','') + '/Sound-Lab-Setup-' + $version + '.exe')
+            $p = Start-Process -FilePath $setup -ArgumentList '/S','/currentuser',"/D=$installDir" -Wait -PassThru -WindowStyle Hidden
+            if ($p.ExitCode -ne 0) { throw "NSIS $version exited with $($p.ExitCode)" }
+            $exe = Get-Item -LiteralPath (Join-Path $installDir 'Sound Lab.exe')
+            $actual = $exe.VersionInfo.ProductVersion
+            if ($actual -notin @($version,"$version.0")) { throw "Unexpected installed version: $actual" }
+            $evidence += [ordered]@{version=$version; executable=$exe.FullName; productVersion=$actual; asar=(Get-FileHash -LiteralPath (Join-Path $installDir 'resources/app.asar')).Hash; profile=$profile}
+            $evidence | ConvertTo-Json -AsArray | Set-Content -LiteralPath 'output/upgrade-proof/installations.json'
+            node tests/installed-upgrade-proof.mjs $version $exe.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: sound-upgrade-111-to-120-${{ github.run_id }}-${{ github.run_attempt }}
+          path: output/upgrade-proof/
+          if-no-files-found: error
+          retention-days: 14
