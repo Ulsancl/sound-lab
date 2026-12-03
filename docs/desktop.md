@@ -1,6 +1,6 @@
 # Windows 앱과 파일
 
-Sound Lab의 대상은 Windows 11 x64입니다. [릴리스](https://github.com/Ulsancl/sound-lab/releases/latest)의 `Sound-Lab-Setup-1.1.1.exe`와 같은 버전의 `.sha256` 파일을 사용합니다. 실제 화면·하드웨어·설치·업데이트 결과는 해당 릴리스 기록을 따릅니다.
+Sound Lab의 대상은 Windows 11 x64입니다. 공개 버전은 [최신 릴리스](https://github.com/Ulsancl/sound-lab/releases/latest)에서 같은 버전의 설치 파일과 `.sha256`을 함께 받습니다. [1.2.0 검토용 후보](release-1.2.0.md)의 설치 파일 이름은 `Sound-Lab-Setup-1.2.0.exe`입니다. 실제 화면·하드웨어·설치·업데이트 결과는 해당 릴리스 기록을 따릅니다.
 
 설치 파일을 열어 현재 사용자용 설치를 마친 뒤 바탕화면이나 시작 메뉴의 Sound Lab 아이콘으로 시작합니다. Node.js와 개발 서버 없이 로컬로 실행합니다. 공개용 설치 파일은 Windows의 게시자 서명을 확인하세요. 이전 릴리스와 개발·CI 빌드는 서명이 없을 수 있습니다. [배포 검증 절차](distribution.md)를 참고하세요.
 
