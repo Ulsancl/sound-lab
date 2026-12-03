@@ -9,6 +9,8 @@ export const AIR_TEMPERATURE_C = Object.freeze({ min: -20, max: 40, default: 20 
 const TAU = 2 * Math.PI, HALF_PI = Math.PI / 2, REFERENCE_SOUND_SPEED_MPS = 343;
 const CELSIUS_OFFSET_K = 273.15;
 const boundaries = ['open-open', 'closed-open'];
+const DEFAULT_SAMPLE_COUNT = 129;
+const defaultGridByMode = new Map();
 const finite = value => typeof value === 'number' && Number.isFinite(value);
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
   && [Object.prototype, null].includes(Object.getPrototypeOf(value));
@@ -96,7 +98,7 @@ function sinCos(angle, quarterTurns) {
   }
   return { sin: Math.sin(angle), cos: Math.cos(angle) };
 }
-function sample(config, positionRatio, phase) {
+function sampleBasis(config, positionRatio) {
   // Evaluate by normalized position so a length edit cannot alter mode shape.
   const closed = config.boundary === 'closed-open';
   const quarterTurns = (closed ? 2 * config.mode - 1 : 2 * config.mode) * positionRatio;
@@ -107,24 +109,53 @@ function sample(config, positionRatio, phase) {
     positionRatio, xM: config.lengthM * positionRatio,
     pressureShape, displacementShape,
     pressureEnvelope: Math.abs(pressureShape), displacementEnvelope: Math.abs(displacementShape),
-    pressureRelative: cleanZero(pressureShape * phase.cos),
-    displacementRelative: cleanZero(displacementShape * phase.cos),
-    velocityRelative: cleanZero(-displacementShape * phase.sin),
   };
 }
+function atPhase(basis, phase) {
+  return {
+    positionRatio: basis.positionRatio, xM: basis.xM,
+    pressureShape: basis.pressureShape, displacementShape: basis.displacementShape,
+    pressureEnvelope: basis.pressureEnvelope, displacementEnvelope: basis.displacementEnvelope,
+    pressureRelative: cleanZero(basis.pressureShape * phase.cos),
+    displacementRelative: cleanZero(basis.displacementShape * phase.cos),
+    velocityRelative: cleanZero(-basis.displacementShape * phase.sin),
+  };
+}
+function phaseComponents(phaseRad) {
+  bounded(phaseRad, 0, TAU, 'phaseRad', true);
+  return sinCos(phaseRad, phaseRad / HALF_PI);
+}
 export function sampleAt(config, positionRatio, phaseRad) {
-  assertConfig(config); bounded(positionRatio, 0, 1, 'positionRatio'); bounded(phaseRad, 0, TAU, 'phaseRad', true);
-  return sample(config, positionRatio, sinCos(phaseRad, phaseRad / HALF_PI));
+  assertConfig(config); bounded(positionRatio, 0, 1, 'positionRatio');
+  const phase = phaseComponents(phaseRad);
+  return atPhase(sampleBasis(config, positionRatio), phase);
+}
+export function createProbeSampler(config, positionRatio) {
+  assertConfig(config); bounded(positionRatio, 0, 1, 'positionRatio');
+  const basis = sampleBasis(config, positionRatio);
+  return phaseRad => atPhase(basis, phaseComponents(phaseRad));
+}
+function spatialGrid(config, sampleCount) {
+  const createGrid = () => Array.from({ length: sampleCount }, (_, i) => sampleBasis(config, i / (sampleCount - 1)));
+  if (sampleCount !== DEFAULT_SAMPLE_COUNT) return createGrid();
+  const key = config.boundary === 'closed-open' ? config.mode + 3 : config.mode;
+  const grid = defaultGridByMode.get(key);
+  if (grid?.lengthM === config.lengthM) return grid.basis;
+  // The default chart reuses its grid across phases. Keep at most one length
+  // per boundary and mode, and return independent sample records to callers.
+  const basis = createGrid();
+  defaultGridByMode.set(key, { lengthM: config.lengthM, basis });
+  return basis;
 }
 export function getSnapshot(config, options = {}) {
   assertConfig(config); shape(options, [], 'options', ['phaseRad', 'probeRatio', 'sampleCount']);
-  const { phaseRad = DEFAULT_PHASE_RAD, probeRatio = DEFAULT_PROBE_RATIO, sampleCount = 129 } = options;
+  const { phaseRad = DEFAULT_PHASE_RAD, probeRatio = DEFAULT_PROBE_RATIO, sampleCount = DEFAULT_SAMPLE_COUNT } = options;
   bounded(phaseRad, 0, TAU, 'phaseRad', true); bounded(probeRatio, 0, 1, 'probeRatio');
   bounded(sampleCount, 2, 513, 'sampleCount');
   if (!Number.isInteger(sampleCount)) throw new RangeError('sampleCount must be an integer');
   const phase = sinCos(phaseRad, phaseRad / HALF_PI);
   return { ...modeValues(config), phaseRad, probeRatio,
-    probe: sample(config, probeRatio, phase),
-    samples: Array.from({ length: sampleCount }, (_, i) => sample(config, i / (sampleCount - 1), phase)),
+    probe: atPhase(sampleBasis(config, probeRatio), phase),
+    samples: spatialGrid(config, sampleCount).map(basis => atPhase(basis, phase)),
   };
 }
