@@ -31,12 +31,16 @@ export class ObservationClock {
   }
 
   samples(config, probeRatio, periodS, start, count) {
-    let sampleProbe;
+    if (count <= 0) {
+      createProbeSampler(config, probeRatio);
+      return [];
+    }
+    const firstPhase = this.phaseAt(start, periodS);
+    const sampleProbe = createProbeSampler(config, probeRatio);
     return Array.from({ length: count }, (_, i) => {
+      if (i === 0) return [start, sampleProbe(firstPhase)];
       const t = start + (this.latestS - start) * i / (count - 1);
-      const phase = this.phaseAt(t, periodS);
-      sampleProbe ??= createProbeSampler(config, probeRatio);
-      return [t, sampleProbe(phase)];
+      return [t, sampleProbe(this.phaseAt(t, periodS))];
     });
   }
 

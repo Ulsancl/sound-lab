@@ -138,7 +138,7 @@ export function createProbeSampler(config, positionRatio) {
 function spatialGrid(config, sampleCount) {
   const createGrid = () => Array.from({ length: sampleCount }, (_, i) => sampleBasis(config, i / (sampleCount - 1)));
   if (sampleCount !== DEFAULT_SAMPLE_COUNT) return createGrid();
-  const key = config.boundary === 'closed-open' ? config.mode + 3 : config.mode;
+  const key = `${config.boundary}:${config.mode}`;
   const grid = defaultGridByMode.get(key);
   if (grid?.lengthM === config.lengthM) return grid.basis;
   // The default chart reuses its grid across phases. Keep at most one length

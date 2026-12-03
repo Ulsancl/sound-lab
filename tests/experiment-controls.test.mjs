@@ -55,6 +55,9 @@ test('probe history matches independent samples across a rolling display window 
       assert.deepEqual(sample, sampleAt(config, probe, clock.phaseAt(time, displayPeriod)));
     }
   }
+  assert.deepEqual(clock.samples(config, .5, displayPeriod, start, 0), []);
+  assert.deepEqual(clock.samples(config, .5, displayPeriod, start, 1), [[start, sampleAt(config, .5, clock.phaseAt(start, displayPeriod))]]);
+  assert.throws(() => clock.samples(config, 2, displayPeriod, start, 0), RangeError);
 });
 
 test('default spatial sampling tracks long and short tubes, phases and modes independently', () => {
