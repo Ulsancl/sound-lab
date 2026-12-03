@@ -15,6 +15,7 @@
     "package:desktop": "node scripts/desktop.mjs package",
     "package:desktop:release": "node scripts/desktop.mjs package-signed",
     "test:browser": "node tests/browser.test.mjs",
+    "test:timeline": "node tests/timeline-browser.test.mjs",
     "test:desktop": "node tests/desktop.test.mjs",
     "test:consumer": "node tests/consumer.test.mjs",
     "test:detail": "node tests/detail-browser.test.mjs"

@@ -8,13 +8,29 @@
 <section class="readings" aria-label="현재 고유모드"><div><span>실제 음높이</span><strong id="frequency">—</strong><small id="harmonic">—</small></div><div><span>실제 파장</span><strong id="wavelength">—</strong><small id="sound-speed">—</small></div><div><span>실제 한 주기</span><strong id="period">—</strong><small id="display-period-reading">—</small></div><div><span>관의 조건</span><strong id="boundary-reading">—</strong><small id="length-reading">—</small></div></section>
 <main class="workspace">
 <div class="visual-column">
-<section class="scene-card"><div class="section-head"><div><span class="eyebrow">01 / 해부와 관찰</span><h2>관 속에서 공기는 어떻게 움직일까?</h2></div><button id="focus">3D 크게 보기</button></div>
+<section class="scene-card"><div class="section-head"><h2>정상파 실험 장치</h2><button id="focus">3D 크게 보기</button></div>
 <div id="inspection-strip" class="inspection-strip" hidden><span id="inspection-note"></span><button id="end-inspection">전체 구조로 돌아가기</button></div>
-<div class="scene-stage"><div id="scene"><div id="scene-error" hidden role="status"></div></div></div>
+<div class="scene-stage"><div id="scene"><div id="scene-loading" role="status">3D 실험 장치 불러오는 중…</div><div id="scene-error" hidden role="status"></div></div></div>
 <div class="scene-toolbar"><div><button data-camera="iso">전체 보기</button><button data-camera="side">옆에서</button><button data-camera="cap">끝마개</button></div><span>드래그 회전 · 휠 확대 · 오른쪽 드래그 이동</span></div>
 <div class="layer-controls"><label><input type="checkbox" data-view="cutaway">절개</label><label><input type="checkbox" data-view="particles">공기 입자</label><label><input type="checkbox" data-view="pressure">압력색</label><label><input type="checkbox" data-view="exploded">분해</label><label><input type="checkbox" data-view="labels">이름표</label></div>
 <div class="scene-footnote"><span class="pressure-scale"><i></i>−1 &nbsp; 상대 압력 &nbsp; +1</span><span>입자는 관 축 방향의 확대 표시 · 절개와 분해는 관찰용</span></div></section>
-<section class="chart-card"><div class="section-head"><div><span class="eyebrow">02 / 위치에 따른 파동</span><h2>압력과 입자 변위를 나란히</h2></div><button id="pin-comparison">현재 조건 보관</button></div>
+<section id="timeline" class="timeline-card" aria-labelledby="timeline-title">
+  <div class="timeline-header"><div><h2 id="timeline-title">탐침의 시간 변화</h2><span id="timeline-physical"></span></div><output id="timeline-time" aria-label="현재 관찰 시간">0.00 s</output></div>
+  <div class="timeline-controls"><button id="timeline-play" class="primary">재생</button><button id="timeline-reset">시간과 위상 초기화</button>
+    <label for="timeline-speed">배속</label><select id="timeline-speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+  </div>
+  <div class="timeline-chart">
+    <svg viewBox="0 0 700 126" role="img" aria-label="관찰 시간에 따른 상대 압력, 상대 변위, 상대 속도. 밝은 세로선은 현재 시점입니다.">
+      <g class="timeline-grid"><path d="M35 16H680 M35 64H680 M35 112H680"/><text x="8" y="21">+1</text><text x="8" y="69">0</text><text x="8" y="117">−1</text></g>
+    </svg>
+    <label for="timeline-seek" class="sr-only">기록 시점 이동</label><input type="range" id="timeline-seek" min="0" max="2" step="any" value="0" disabled>
+    <div class="timeline-domain"><span id="timeline-start">0.00 s</span><span>관찰 시간 · 최근 최대 3주기</span><span id="timeline-end">2.00 s</span></div>
+  </div>
+  <div class="timeline-metrics"><span id="time-pressure"></span><span id="time-displacement"></span><span id="time-velocity"></span></div>
+  <p id="timeline-event" class="timeline-event"></p>
+  <p class="timeline-note">Δ는 표시 범위 시작과의 차이입니다. 관 조건, 탐침 위치, 위상 또는 화면 주기를 바꾸면 기록을 새로 시작합니다.</p>
+</section>
+<section class="chart-card"><div class="section-head"><h2>위치에 따른 파동</h2><button id="pin-comparison">현재 조건 보관</button></div>
 <p class="muted">가로축은 관 안의 상대 위치 x/L, 세로축은 각각의 상대값 −1…+1입니다. 점선 포락선과 고정 마디는 위상이 바뀌어도 유지됩니다.</p>
 <div class="chart-legend"><span class="cyan">● 현재 압력</span><span class="amber">● 현재 변위</span><span>··· 진폭 포락선</span><span>○ 현재 마디</span><span class="saved-key">-- 보관 파형 · 일점쇄선 포락선 · □ 보관 마디</span></div>
 <div id="wave-chart" aria-label="상대 압력과 입자 변위 그래프"></div>

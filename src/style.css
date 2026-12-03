@@ -66,3 +66,34 @@
   }
   .secondary-disclosure > summary span:empty { display: none; }
 }
+
+/* Keep the scope and its controls legible beside the dark optical stage. */
+:root {
+  --panel: #182c35;
+  --border: #365160;
+  --muted: #a9bec8;
+}
+.topbar { background: #13252e; }
+.readings > div {
+  background: #152933;
+  border: 1px solid #2d4957;
+  border-left-width: 3px;
+  border-radius: 8px;
+  padding: 9px 12px;
+}
+.readings strong { color: #effaff; }
+.readings small { line-height: 1.45; }
+.scene-card > .section-head { padding-bottom: 11px; }
+.scene-card > .section-head h2 { margin: 0; }
+.scene-stage { border-block: 1px solid #29434e; }
+.scene-toolbar { background: #142831; }
+.control-card { background: linear-gradient(155deg, #1b333e, var(--panel) 70%); }
+.control-card h2 { color: #eefaff; }
+.condition-feedback { border-color: #497886; }
+.layer-controls { padding-block: 9px; }
+.layer-controls label { accent-color: var(--cyan); }
+
+@media (max-width: 760px) {
+  .readings > div { padding: 6px 8px; }
+  .scene-card > .section-head { padding-bottom: 9px; }
+}

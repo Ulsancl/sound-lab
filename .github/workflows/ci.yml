@@ -48,6 +48,9 @@ jobs:
         run: npm test
       - name: Build web bundle
         run: npm run build
+      - name: Verify production GLB and observation timeline
+        timeout-minutes: 3
+        run: npm run test:timeline
       - name: Verify browser observation and interaction
         timeout-minutes: 10
         run: npm run test:browser
@@ -113,6 +116,7 @@ jobs:
             output/consumer/*.sound.json
             output/detail-browser/*.json
             output/detail-browser/*.png
+            output/timeline/**/*.png
             output/desktop*/result.json
             output/desktop*/failure.json
             output/desktop*/failure.png

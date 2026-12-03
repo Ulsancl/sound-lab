@@ -82,7 +82,7 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   page.on('request', request => { if (/^https?:/.test(request.url()) && new URL(request.url()).hostname !== '127.0.0.1') externalRequests.push(request.url()); });
-  await page.goto('http://127.0.0.1:5242/'); await page.waitForFunction(() => window.soundLab?.sceneDebug()?.ready);
+  await page.goto('http://127.0.0.1:5242/', { waitUntil: 'commit' }); await page.waitForFunction(() => window.soundLab?.sceneDebug()?.ready);
   gpu = await page.locator('#scene canvas').evaluate(canvas => {
     const gl = canvas.getContext('webgl2'), extension = gl?.getExtension('WEBGL_debug_renderer_info');
     return { webgl2: !!gl, renderer: gl?.getParameter(extension ? extension.UNMASKED_RENDERER_WEBGL : gl.RENDERER) };
@@ -167,7 +167,7 @@ try {
     await page.locator('#project-file').setInputFiles({ name: 'consumer-bom.sound.json', mimeType: 'application/json', buffer: Buffer.concat([Buffer.from('\ufeff'), originalBytes]) });
     await page.waitForFunction(() => window.soundLab.getState().experiment.config.lengthM === .75);
     sameProject(await project(), saved); await feedback(343, 2, 3, 'closed-open', .75);
-    await page.reload(); await page.waitForFunction(() => window.soundLab?.sceneDebug()?.ready);
+    await page.reload({ waitUntil: 'commit' }); await page.waitForFunction(() => window.soundLab?.sceneDebug()?.ready);
     sameProject(await project(), saved); await feedback(343, 2, 3, 'closed-open', .75);
     assert.equal((await state()).running, false); assert.equal(await page.evaluate(() => window.soundLab.audioState().playing), false);
     assert.deepEqual(await fs.readFile(file), originalBytes);

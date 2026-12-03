@@ -1,0 +1,50 @@
+.timeline-card {
+  --plot: #0d2028;
+  --pressure: #72ddec;
+  --displacement: #ffc57d;
+  --velocity: #c2c3ff;
+  padding: 16px 18px;
+  border: 1px solid #3a5662;
+  border-radius: 12px;
+  background: linear-gradient(155deg, #1b323d, #172831 75%);
+  min-width: 0;
+}
+.timeline-header, .timeline-controls, .timeline-domain, .timeline-metrics {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.timeline-header { justify-content: space-between; align-items: flex-start; }
+.timeline-header h2 { margin: 2px 0 4px; }
+#timeline-physical { color: #b6ccd4; font-size: 12px; }
+#timeline-time { color: #e5f8fc; font: 600 clamp(18px, 4vw, 26px)/1.2 ui-monospace, monospace; white-space: nowrap; }
+.timeline-controls { flex-wrap: wrap; margin: 13px 0; font-size: 13px; }
+.timeline-controls label { margin-left: auto; }
+.timeline-controls select { width: auto; }
+.timeline-chart { background: var(--plot); border: 1px solid #2e4955; border-radius: 8px; padding: 6px 9px 9px; }
+.timeline-chart svg { display: block; width: 100%; height: auto; max-height: 185px; overflow: visible; }
+.timeline-chart input { margin-top: 4px; }
+.timeline-domain { justify-content: space-between; font-size: 11px; color: #a9c2cc; }
+.timeline-grid path, .timeline-events line { fill: none; stroke: #35515d; vector-effect: non-scaling-stroke; }
+.timeline-grid text { fill: #b1c6cf; font-size: 17px; font-family: ui-monospace, monospace; }
+.timeline-events line { stroke-dasharray: 2 4; }
+.timeline-trace { fill: none; stroke: currentColor; stroke-width: 1.7; vector-effect: non-scaling-stroke; }
+.trace-pressure, #time-pressure { color: var(--pressure); }
+.trace-displacement, #time-displacement { color: var(--displacement); }
+.trace-velocity, #time-velocity { color: var(--velocity); }
+.trace-velocity.timeline-trace { stroke-dasharray: 5 3; }
+.trace-displacement.timeline-trace { stroke-dasharray: 2 2; }
+.timeline-cursor { stroke: #eefbff; vector-effect: non-scaling-stroke; }
+.timeline-dot { fill: currentColor; stroke: var(--plot); stroke-width: 1.25; }
+.timeline-metrics { flex-wrap: wrap; margin-top: 10px; }
+.timeline-metrics span { background: var(--plot); padding: 6px 8px; border-radius: 5px; font-size: 12px; }
+.timeline-event { color: #e0edf0; font-size: 13px; margin: 9px 0 0; }
+.timeline-note { color: #afc3cc; font-size: 11px; margin: 4px 0 0; }
+#scene-loading { position: absolute; inset: 0; display: grid; place-items: center; color: #bcd6e0; font-size: 13px; pointer-events: none; }
+
+@media (max-width: 480px) {
+  .timeline-card { padding: 12px; }
+  .timeline-controls { gap: 5px; }
+  .timeline-controls button { padding-inline: 8px; }
+  .timeline-domain { font-size: 10px; }
+}

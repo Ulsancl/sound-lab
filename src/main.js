@@ -1,9 +1,11 @@
 import { archiveOriginal } from './recovery.js';
 import './style.css';
-import { AIR_TEMPERATURE_C, DEFAULT_CONFIG, normalizeConfig, getSnapshot, soundSpeedMps, wrapPhase, normalizeProbeRatio } from './model.js';
+import { AIR_TEMPERATURE_C, DEFAULT_CONFIG, normalizeConfig, getSnapshot, soundSpeedMps, normalizeProbeRatio } from './model.js';
 import { createProject, parseProject, serializeProject, normalizeView, normalizeDisplayPeriodS, DEFAULT_VIEW, DISPLAY_PERIOD_S, MAX_PROJECT_BYTES } from './project.js';
 import { COMPONENTS } from './geometry.js';
-import { SoundScene } from './scene.js';
+import { SoundScene, loadApparatus } from './scene.js';
+import { ObservationClock } from './observation-clock.js';
+import { Timeline } from './timeline.js';
 import { WaveChart } from './chart.js';
 import { TonePlayer } from './audio.js';
 import { soundDetail } from './detail-model.js';
@@ -23,8 +25,11 @@ let experiment = initialExperiment(DEFAULT_CONFIG), view = normalizeView(DEFAULT
 let displayPeriodS = DISPLAY_PERIOD_S.default;
 let scene = null, initialCamera = null, guide = null, previous = null, busy = false, restoring = false, chartDisplay = 'both';
 let running = false, frameId = null, lastTick = 0, lastPaint = 0, lastSave = 0;
+let playbackRate = 1;
 let saveTimer, toastTimer, recoveredRaw = null, lastStoredRaw = null, storageBlocked = false;
 const chart = new WaveChart($('#wave-chart'), $('#frequency-chart'));
+const clock = new ObservationClock();
+const timeline = new Timeline($('#timeline'), seekTime);
 const narrowLayout = window.matchMedia('(max-width: 760px)');
 const partsDisclosure = $('#parts-disclosure'), lessonsDisclosure = $('#lessons-disclosure');
 function syncDisclosures() {
@@ -94,18 +99,21 @@ try {
   catch (error) { protectOriginal(raw, error.futureVersion); }
 } catch { storageBlocked = true; text('#save-status', '자동 저장을 사용할 수 없습니다 · 파일로 보관하세요'); }
 updateSnapshot();
+clock.reset(experiment.phaseRad);
 
-function elapsedPhase(milliseconds) {
-  const cycleMs = displayPeriodS * 1000;
-  return (milliseconds % cycleMs) / cycleMs * (2 * Math.PI);
+function readClock() {
+  experiment.phaseRad = clock.phaseAt(clock.timeS, displayPeriodS);
+  updateSnapshot();
 }
 function syncTime(now = performance.now()) {
   if (!running || now <= lastTick) return;
-  experiment.phaseRad = wrapPhase(experiment.phaseRad + elapsedPhase(now - lastTick)); lastTick = now; updateSnapshot();
+  clock.advance((now - lastTick) / 1000 * playbackRate);
+  lastTick = now;
+  readClock();
 }
 function frame(now) {
-  frameId = null; syncTime(now); scene?.update(snapshot, view);
-  if (now - lastPaint >= 100) { refresh(false); lastPaint = now; }
+  frameId = null;
+  if (now - lastPaint >= 40) { syncTime(now); refresh(); lastPaint = now; }
   if (now - lastSave >= 1000) { saveLocal(); lastSave = now; }
   if (running) frameId = requestAnimationFrame(frame);
 }
@@ -123,22 +131,36 @@ function setPhase(degrees) {
   pause(); applyPhase(degrees * Math.PI / 180);
 }
 function applyPhase(phaseRad) {
-  experiment.phaseRad = wrapPhase(phaseRad); updateSnapshot(); refresh(); scheduleSave();
+  clock.reset(phaseRad); readClock(); refresh(); scheduleSave();
+}
+function seekTime(timeS) {
+  if (busy || !Number.isFinite(timeS)) return;
+  if (running) pause();
+  clock.seek(timeS, displayPeriodS); readClock(); refresh(); scheduleSave();
+}
+function resetClock() {
+  clock.reset(experiment.phaseRad);
+  playbackRate = 1;
 }
 function setProbe(ratio) {
-  if (busy) return; syncTime(); experiment.probeRatio = normalizeProbeRatio(ratio); updateSnapshot(); refresh(); scheduleSave();
+  if (busy) return;
+  syncTime();
+  const position = normalizeProbeRatio(ratio);
+  if (position !== experiment.probeRatio) clock.reset(experiment.phaseRad);
+  experiment.probeRatio = position; updateSnapshot(); refresh(); scheduleSave();
 }
 function changeConfig(patch) {
   if (busy) return;
   const config = normalizeConfig({ ...experiment.config, ...patch });
   if (Object.keys(config).every(key => config[key] === experiment.config[key])) { syncControls(); return; }
-  pause(); tone.stop(); if (config.lengthM !== experiment.config.lengthM || config.boundary !== experiment.config.boundary) scene?.endInspection?.(); experiment.config = config; updateSnapshot(); syncControls(); refresh(); scheduleSave();
+  pause(); tone.stop(); if (config.lengthM !== experiment.config.lengthM || config.boundary !== experiment.config.boundary) scene?.endInspection?.();
+  experiment.config = config; clock.reset(experiment.phaseRad); updateSnapshot(); syncControls(); refresh(); scheduleSave();
 }
 function changeDisplayPeriod(value) {
   if (busy || guide?.status === 'active' || !Number.isFinite(value)) { syncControls(); return; }
   const periodS = normalizeDisplayPeriodS(value);
   if (periodS !== displayPeriodS) {
-    syncTime(); displayPeriodS = periodS; refresh(); scheduleSave();
+    syncTime(); clock.reset(experiment.phaseRad); displayPeriodS = periodS; refresh(); scheduleSave();
   }
   syncControls();
 }
@@ -149,7 +171,7 @@ function readProject(project, restoredGuide = null) {
   try {
     ({ experiment, comparison } = saved);
     ({ view, camera: initialCamera, displayPeriodS = DISPLAY_PERIOD_S.default } = saved.observation);
-    guide = restoredGuide; chartDisplay = 'both'; updateSnapshot(); syncControls(); refresh();
+    guide = restoredGuide; chartDisplay = 'both'; resetClock(); updateSnapshot(); syncControls(); refresh();
     if (initialCamera) scene?.setCameraState(initialCamera); else scene?.resetCamera();
   }
   finally { restoring = false; }
@@ -157,7 +179,7 @@ function readProject(project, restoredGuide = null) {
 }
 function newExperiment() {
   if (busy) return; pause(); tone.stop(); remember(); scene?.endInspection?.(); initialCamera = null; experiment = initialExperiment(DEFAULT_CONFIG); comparison = null; guide = null;
-  view = normalizeView(DEFAULT_VIEW); displayPeriodS = DISPLAY_PERIOD_S.default; chartDisplay = 'both'; updateSnapshot(); syncControls(); refresh(); scene?.resetCamera(); saveLocal(); toast('새 실험을 시작했습니다. 직전 실험은 되돌릴 수 있습니다.');
+  view = normalizeView(DEFAULT_VIEW); displayPeriodS = DISPLAY_PERIOD_S.default; chartDisplay = 'both'; resetClock(); updateSnapshot(); syncControls(); refresh(); scene?.resetCamera(); saveLocal(); toast('새 실험을 시작했습니다. 직전 실험은 되돌릴 수 있습니다.');
 }
 function setBusy(value) {
   if (value) { pause(); tone.stop(); }
@@ -168,6 +190,7 @@ function syncControls() {
   $('#length').value = experiment.config.lengthM; $('#length-number').value = experiment.config.lengthM;
   $('#boundary').value = experiment.config.boundary; $('#mode').value = experiment.config.mode;
   $('#air-temperature').value = temperatureOf(experiment.config); $('#display-period').value = displayPeriodS;
+  $('#timeline-speed').value = playbackRate;
   $('#part-select').value = view.selectedPart;
   for (const input of $$('[data-view]')) input.checked = view[input.dataset.view];
   for (const button of $$('[data-lesson]')) button.setAttribute('aria-pressed', String(button.dataset.lesson === guide?.id));
@@ -218,6 +241,7 @@ function refresh(paint = true) {
   $('#comparison-panel').hidden = !comparison;
   if (comparison) text('#comparison-summary', `현재 ${conditionName(experiment)} / 보관 ${conditionName(comparison.experiment)}`);
   for (const button of $$('[data-chart-mode]')) button.setAttribute('aria-pressed', String(button.dataset.chartMode === chartDisplay));
+  timeline.render(clock, snapshot, displayPeriodS, running);
   drawChart(); renderGuide(); if (paint) scene?.update(snapshot, view);
 }
 function startLesson(id) {
@@ -225,7 +249,7 @@ function startLesson(id) {
   initialCamera = null; experiment = initialExperiment(LESSONS[id].config); if (id === 'nodes') experiment.probeRatio = 0;
   guide = createGuide(id); comparison = null; chartDisplay = 'both'; view = normalizeView(DEFAULT_VIEW); displayPeriodS = DISPLAY_PERIOD_S.default;
   lessonsDisclosure.open = true;
-  updateSnapshot(); syncControls(); refresh(); scene?.resetCamera(); saveLocal();
+  resetClock(); updateSnapshot(); syncControls(); refresh(); scene?.resetCamera(); saveLocal();
   $('#lesson-guide').scrollIntoView({ block: 'nearest' });
 }
 function pinComparison() {
@@ -254,9 +278,20 @@ function toggleFocus() { document.body.classList.toggle('focus-mode'); text('#fo
 function help() { pause(); tone.stop(); $('#help-dialog').showModal(); }
 
 $('#part-select').replaceChildren(...COMPONENTS.map(part => Object.assign(document.createElement('option'), { value: part.id, textContent: part.name })));
-try { scene = new SoundScene($('#scene'), { onSelect: selectPart, onCameraChange: scheduleSave }); if (initialCamera) scene.setCameraState(initialCamera); }
-catch (error) { $('#scene-error').hidden = false; text('#scene-error', `3D 화면을 시작하지 못했습니다. ${error.message}`); }
-syncControls(); refresh(); if (!initialCamera) scene?.resetCamera();
+async function initializeScene() {
+  try {
+    const apparatus = await loadApparatus();
+    scene = new SoundScene($('#scene'), apparatus, { onSelect: selectPart, onCameraChange: scheduleSave });
+    if (initialCamera) scene.setCameraState(initialCamera);
+    refresh();
+    if (!initialCamera) scene.resetCamera();
+    $('#scene').dataset.model = apparatus.name;
+  } catch (error) {
+    $('#scene-error').hidden = false;
+    text('#scene-error', `3D 화면을 시작하지 못했습니다. ${error.message}`);
+  } finally { $('#scene-loading').hidden = true; }
+}
+syncControls(); refresh(); initializeScene();
 $('#length').addEventListener('input', event => changeConfig({ lengthM: Number(event.target.value) }));
 $('#length-number').addEventListener('change', event => { const value = Number(event.target.value); if (event.target.value.trim() && Number.isFinite(value)) changeConfig({ lengthM: value }); else syncControls(); });
 $('#boundary').addEventListener('change', event => changeConfig({ boundary: event.target.value }));
@@ -268,6 +303,12 @@ $('#air-temperature').addEventListener('change', event => {
 });
 $('#display-period').addEventListener('change', event => changeDisplayPeriod(event.target.valueAsNumber));
 $('#play').addEventListener('click', togglePlay); $('#reset-phase').addEventListener('click', () => setPhase(0));
+$('#timeline-play').addEventListener('click', togglePlay);
+$('#timeline-reset').addEventListener('click', () => setPhase(0));
+$('#timeline-speed').addEventListener('change', event => {
+  if (busy) { syncControls(); return; }
+  syncTime(); playbackRate = Number(event.target.value); refresh();
+});
 $('#phase').addEventListener('input', event => setPhase(Number(event.target.value)));
 $('#probe').addEventListener('input', event => setProbe(Number(event.target.value) / 100));
 for (const button of $$('[data-phase]')) button.addEventListener('click', () => setPhase(Number(button.dataset.phase)));
@@ -296,7 +337,12 @@ $('#recover-original').addEventListener('click', () => { if (recoveredRaw !== nu
 $('#help').addEventListener('click', help); $('#close-help').addEventListener('click', () => $('#help-dialog').close());
 desktop?.onCommand(command => { if (busy) return; const commands = { 'new-project': newExperiment, 'open-project': openFile, 'save-project': saveFile, 'toggle-play': togglePlay, focus: toggleFocus, help }; commands[command]?.(); });
 window.addEventListener('beforeunload', () => { syncTime(); saveLocal(); tone.dispose(); });
-document.addEventListener('visibilitychange', () => { if (document.hidden) { pause(); tone.stop(); } });
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) return;
+  if (running) pause();
+  else saveLocal();
+  tone.stop();
+});
 new ResizeObserver(drawChart).observe($('#wave-chart'));
 if (__SOUND_LAB_DEBUG_TOOLS__) {
   window.soundLab = { getState: () => copy({ experiment, snapshot, view, comparison, running, displayPeriodS }), project: () => { syncTime(); return copy(capture()); },
@@ -306,7 +352,7 @@ if (__SOUND_LAB_DEBUG_TOOLS__) {
   window.render_game_to_text = () => JSON.stringify({ mode: running ? 'running' : 'paused', coordinateSystem: `x along tube; positions in m, pressure/displacement/velocity independently normalized; visual cycle ${displayPeriodS} s`, displayPeriodS, snapshot, selectedPart: view.selectedPart, inspection: scene?.getInspection?.() ?? null, audio: tone.getState(), comparison: Boolean(comparison) });
   window.advanceTime = milliseconds => {
     if (!Number.isFinite(milliseconds) || milliseconds < 0) throw new RangeError('Expected nonnegative milliseconds');
-    if (!busy) { pause(); applyPhase(experiment.phaseRad + elapsedPhase(milliseconds)); }
+    if (!busy) { pause(); clock.advance(milliseconds / 1000); readClock(); refresh(); scheduleSave(); }
     return copy(snapshot);
   };
 }

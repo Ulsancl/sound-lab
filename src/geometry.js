@@ -8,7 +8,7 @@ export const COMPONENTS = freeze([
   { id: 'bench-base', name: '금속 실험대', description: '관과 레일을 지지하는 원본 구조의 실험대입니다. 진동하는 실험대 자체의 음향은 계산하지 않습니다.', material: '도장 금속 · 고무 받침' },
   { id: 'rail', name: '이동 레일', description: '관 지지용 두 레일과 뒤쪽의 독립 탐침 가이드입니다. 탐침은 고정 지지대를 지나도 서로 부딪히지 않습니다.', material: '스테인리스 레일 · 관통 보어 받침' },
   { id: 'scale', name: '길이 눈금', description: '관의 왼쪽 끝을 0, 오른쪽 끝을 L로 표시합니다. 길이 변경은 내경이 일정한 다른 관으로 교체하는 가상 실험입니다.', material: '금속 눈금판' },
-  { id: 'tube-wall', name: '원통 관', description: '내경 40 mm, 외경 46 mm의 균일 관입니다. 절개는 안을 보기 위한 표시이며 관 옆을 실제로 여는 경계조건 변화가 아닙니다.', material: '절개 알루미늄 관' },
+  { id: 'tube-wall', name: '원통 관', description: '내경 40 mm, 외경 46 mm의 균일 관입니다. 절개는 안을 보기 위한 표시이며 관 옆을 실제로 여는 경계조건 변화가 아닙니다.', material: '알루미늄 절개 표현 · 투과 관벽' },
   { id: 'tube-collars', name: '관 고정 링', description: '관의 양끝 부근을 지지대에 고정하는 링입니다. 분해 보기에서는 링을 들어 올려 관과 지지대를 구분합니다.', material: '강철 링 · 고정 볼트' },
   { id: 'left-support', name: '왼쪽 지지대', description: '왼쪽 고정 링을 레일 위에 받칩니다. 관 길이에 맞춰 지지 위치가 이동합니다.', material: '도장 받침 · 금속 스템' },
   { id: 'right-support', name: '오른쪽 지지대', description: '오른쪽 고정 링을 받칩니다. 오른쪽 끝은 두 경계조건 모두 열려 있습니다.', material: '도장 받침 · 금속 스템' },

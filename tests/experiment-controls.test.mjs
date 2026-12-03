@@ -2,10 +2,42 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_CONFIG, getSnapshot, normalizeConfig, solveMode, soundSpeedMps } from '../src/model.js';
 import { createProject, DISPLAY_PERIOD_S, parseProject, serializeProject, ProjectError } from '../src/project.js';
+import { ObservationClock } from '../src/observation-clock.js';
 
 const near = (actual, expected, tolerance = 1e-10) => {
   assert.ok(Math.abs(actual - expected) <= tolerance, `${actual} != ${expected}`);
 };
+
+test('observation clock preserves the newest recorded time while replaying a past position', () => {
+  const clock = new ObservationClock();
+  clock.advance(4.5);
+  assert.equal(clock.phaseAt(clock.timeS, 2), Math.PI / 2);
+  clock.seek(.5, 2);
+  assert.equal(clock.timeS, .5);
+  assert.equal(clock.latestS, 4.5);
+  clock.advance(.5);
+  assert.equal(clock.phaseAt(clock.timeS, 2), Math.PI);
+  assert.equal(clock.latestS, 4.5);
+  clock.advance(7.5);
+  assert.deepEqual(clock.range(2), { start: 2.5, end: 8.5 });
+  clock.seek(0, 2);
+  assert.equal(clock.timeS, 2.5);
+  assert.equal(clock.events(2).length, 13);
+});
+
+test('phase anchors, analytic event offsets and traces use the same acoustic model', () => {
+  const clock = new ObservationClock();
+  clock.reset(Math.PI / 2);
+  clock.advance(.5);
+  assert.equal(clock.phaseAt(0, 2), Math.PI / 2);
+  assert.deepEqual(clock.events(2), [{ timeS: 0, quadrature: true }, { timeS: .5, quadrature: false }]);
+  const samples = clock.samples(DEFAULT_CONFIG, .25, 2, 0, 3);
+  assert.deepEqual(samples.map(([time]) => time), [0, .25, .5]);
+  near(samples[0][1].pressureRelative, 0);
+  near(samples[0][1].velocityRelative, -Math.SQRT1_2);
+  near(samples[2][1].pressureRelative, -Math.SQRT1_2);
+  near(samples[2][1].velocityRelative, 0);
+});
 
 test('dry air temperature changes the acoustic clock and pitch while fixed geometry sets the mode shapes', () => {
   assert.equal(soundSpeedMps(), 343);

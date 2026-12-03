@@ -5,6 +5,7 @@ const root = fileURLToPath(new URL('.', import.meta.url)).split(path.sep).join('
 const artifacts = ['.security-stage-*', '.security-stage-*/**', 'output/**', 'release/**', 'dist/**'];
 export default ({ command, mode }) => ({
   base: './',
+  optimizeDeps: { include: ['three/addons/loaders/GLTFLoader.js'] },
   define: { __SOUND_LAB_DEBUG_TOOLS__: command === 'serve' || mode === 'desktop-test' },
   plugins: command === 'serve' ? [{
     name: 'sound-lab-dev-csp',
